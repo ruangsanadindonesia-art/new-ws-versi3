@@ -2,7 +2,7 @@ import { DndContext, MouseSensor, TouchSensor, useSensor, useSensors, useDraggab
 import { CSS } from "@dnd-kit/utilities";
 import { Calendar, User } from "lucide-react";
 import { PrioritasBadge } from "./dialogs";
-import { KontenStatus } from "./shared";
+import { KontenStatus, UpdateBadge } from "./shared";
 
 // Kanban berdasarkan STATUS — dipakai di tab lintas tim (Untuk saya, Review, Saya berikan, Diikuti, Semua tim).
 export const KOLOM = [
@@ -26,6 +26,7 @@ function Kartu({ t, anggotaMap, onEdit, onPindah, dragDisabled }) {
         <p className="text-sm font-medium leading-snug text-emerald-950">{t.nama}</p>
       </button>
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        <UpdateBadge u={t.update_baru} />
         {t.konten_id && <KontenStatus t={t} />}
         <PrioritasBadge p={t.prioritas} />
         {t.status === "REVISI" && <span className="rounded bg-red-600 px-1.5 py-px text-[10px] font-bold text-white">REVISI</span>}

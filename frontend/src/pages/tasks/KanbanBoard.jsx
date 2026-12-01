@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { createTaskList } from "@/lib/api";
 import { toast } from "sonner";
 import { PrioritasBadge } from "./dialogs";
-import { KontenStatus } from "./shared";
+import { KontenStatus, UpdateBadge } from "./shared";
 
 export default function KanbanBoard({
   lists, tasks, labels, arsipMode, divisiId,
@@ -152,7 +152,7 @@ function Card({ task, labels, anggotaMap, kategoriMap, arsipMode, selected, anyS
               </button>
             </div>
           )}
-          <div><p className="text-sm font-semibold text-emerald-950">{task.nama}</p>{task.konten_id && <div className="mt-1"><KontenStatus t={task} /></div>}</div>
+          <div><p className="text-sm font-semibold text-emerald-950">{task.nama}</p>{(task.konten_id || task.update_baru) && <div className="mt-1 flex flex-wrap gap-1"><UpdateBadge u={task.update_baru} />{task.konten_id && <KontenStatus t={task} />}</div>}</div>
           {task.prioritas && <div className="mt-0.5"><PrioritasBadge p={task.prioritas} /></div>}
         </div>
         {onEdit && (

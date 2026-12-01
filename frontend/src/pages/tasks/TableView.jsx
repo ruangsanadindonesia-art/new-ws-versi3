@@ -1,16 +1,28 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { DndContext, PointerSensor, useSensor, useSensors, closestCenter } from "@dnd-kit/core";
 import { arrayMove, SortableContext, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, Trash2, ArrowRightLeft, Archive, ArchiveRestore, MoreVertical, Pencil, GripVertical, Repeat, Plus, X } from "lucide-react";
+import { Check, Trash2, ArrowRightLeft, Archive, ArchiveRestore, MoreVertical, Pencil, GripVertical, Repeat, Plus, X, Columns3, ArrowUp, ArrowDown, RotateCcw } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TIPES, KONTEN_JENIS, KontenStatus } from "./shared";
+import { TIPES, KONTEN_JENIS, KontenStatus, UpdateBadge } from "./shared";
 import { RoleTag, raciRoles, PersonSelect, PeopleSelect, RaciLegend } from "./raci";
 import { reorderTasks, createTaskList, updateTaskList, deleteTaskList, createTaskLabel, updateTaskLabel, deleteTaskLabel } from "@/lib/api";
 import { toast } from "sonner";
+
+// Kolom yang urutannya bisa diatur pengguna (No & Nama Tugas tetap di kiri). Tersimpan per perangkat.
+export const KOLOM_DEFAULT = ["tipe", "status", "r", "a", "c", "i", "prioritas", "mulai", "deadline", "hasil"];
+const KOLOM_NAMA = { tipe: "Tipe", status: "Status", r: "Mengerjakan (R)", a: "Penyetuju (A)", c: "Konsultasi (C)", i: "Info (I)", prioritas: "Prioritas", mulai: "Mulai", deadline: "Deadline", hasil: "Hasil Tugas" };
+const KOLOM_KEY = "ws_tabel_kolom_v1";
+function bacaUrutan() {
+  try {
+    const v = JSON.parse(localStorage.getItem(KOLOM_KEY) || "null");
+    if (Array.isArray(v) && v.length === KOLOM_DEFAULT.length && KOLOM_DEFAULT.every((k) => v.includes(k))) return v;
+  } catch { /* abaikan */ }
+  return KOLOM_DEFAULT;
+}
 
 const STATUS_LABELS = { BELUM_MULAI: "Belum Mulai", DALAM_PROSES: "Dalam Proses", MENUNGGU_REVIEW: "Menunggu review", SELESAI: "Selesai", TERKENDALA: "Terkendala", REVISI: "Revisi" };
 const STATUS_COLORS = { BELUM_MULAI: "bg-slate-100 text-slate-700", DALAM_PROSES: "bg-amber-100 text-amber-800", MENUNGGU_REVIEW: "bg-violet-100 text-violet-800", SELESAI: "bg-emerald-100 text-emerald-800", TERKENDALA: "bg-orange-100 text-orange-800", REVISI: "bg-red-100 text-red-700" };
@@ -26,6 +38,31 @@ export default function TableView({
   const anggotaMap = Object.fromEntries(anggotaAll.map((a) => [a.id, a]));
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const [urutan, setUrutanRaw] = useState(bacaUrutan);
+  const [tarik, setTarik] = useState(null);
+  const [sasaran, setSasaran] = useState(null);
+  const setUrutan = (u) => { setUrutanRaw(u); try { localStorage.setItem(KOLOM_KEY, JSON.stringify(u)); } catch { /* abaikan */ } };
+  const pindahKolom = (dari, ke) => {
+    setTarik(null); setSasaran(null);
+    if (!dari || !ke || dari === ke || !urutan.includes(dari) || !urutan.includes(ke)) return;
+    const u = urutan.filter((x) => x !== dari);
+    u.splice(u.indexOf(ke) + (urutan.indexOf(dari) < urutan.indexOf(ke) ? 1 : 0), 0, dari);
+    setUrutan(u);
+  };
+  const header = {
+    tipe: "Tipe",
+    status: (
+      <ColumnHeader label="Status" items={lists} refresh={refreshLists}
+        onCreate={async (nama) => { await createTaskList({ nama, divisi_id: currentDivisiId }); }}
+        onUpdate={async (item, patch) => { await updateTaskList(item.id, { ...item, ...patch }); }}
+        onDelete={async (id) => { await deleteTaskList(id); }} />
+    ),
+    r: <span className="inline-flex items-center gap-1.5" title="Responsible — mengerjakan"><RoleTag role="R" /> Mengerjakan</span>,
+    a: <span className="inline-flex items-center gap-1.5" title="Accountable — menyetujui hasil"><RoleTag role="A" /> Penyetuju</span>,
+    c: <span className="inline-flex items-center gap-1.5" title="Consulted — dimintai masukan"><RoleTag role="C" /> Konsultasi</span>,
+    i: <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title="Informed — diberi kabar"><RoleTag role="I" /> Info</span>,
+    prioritas: "Prioritas", mulai: "Mulai", deadline: "Deadline", hasil: "Hasil Tugas",
+  };
 
   const toggleSelect = (id) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const anySelected = selectedIds.length > 0;
@@ -44,7 +81,8 @@ export default function TableView({
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <div className="overflow-hidden rounded-xl border border-emerald-100 bg-white" data-testid="task-table">
-        <div className="flex items-center gap-3 border-b border-emerald-100 px-3 py-1.5 text-[11px] text-emerald-800/70"><RaciLegend /><span>Kolom bertanda R/A/C/I adalah pembagian peran tiap tugas.</span></div>
+        <div className="flex items-center gap-3 border-b border-emerald-100 px-3 py-1.5 text-[11px] text-emerald-800/70"><RaciLegend /><span>Kolom bertanda R/A/C/I adalah pembagian peran tiap tugas. Seret judul kolom untuk memindah urutannya.</span>
+          <AturKolom urutan={urutan} setUrutan={setUrutan} /></div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1400px] text-sm">
             <thead className="whitespace-nowrap bg-emerald-50 text-left">
@@ -57,21 +95,15 @@ export default function TableView({
                   ) : <span className="text-[11px] font-semibold text-emerald-900/70">No</span>}
                 </th>
                 <th className="p-3 font-semibold text-emerald-900">Nama Tugas</th>
-                <th className="p-3 font-semibold text-emerald-900">Tipe</th>
-                <th className="p-3 font-semibold text-emerald-900">
-                  <ColumnHeader label="Status" items={lists} refresh={refreshLists}
-                    onCreate={async (nama) => { await createTaskList({ nama, divisi_id: currentDivisiId }); }}
-                    onUpdate={async (item, patch) => { await updateTaskList(item.id, { ...item, ...patch }); }}
-                    onDelete={async (id) => { await deleteTaskList(id); }} />
-                </th>
-                <th className="w-36 p-3 font-semibold text-emerald-900" title="Responsible — mengerjakan"><span className="inline-flex items-center gap-1.5"><RoleTag role="R" /> Mengerjakan</span></th>
-                <th className="w-36 p-3 font-semibold text-emerald-900" title="Accountable — menyetujui hasil"><span className="inline-flex items-center gap-1.5"><RoleTag role="A" /> Penyetuju</span></th>
-                <th className="w-36 p-3 font-semibold text-emerald-900" title="Consulted — dimintai masukan"><span className="inline-flex items-center gap-1.5"><RoleTag role="C" /> Konsultasi</span></th>
-                <th className="w-32 p-3 font-semibold text-emerald-900" title="Informed — diberi kabar"><span className="inline-flex items-center gap-1.5 whitespace-nowrap"><RoleTag role="I" /> Info</span></th>
-                <th className="w-28 p-3 font-semibold text-emerald-900">Prioritas</th>
-                <th className="w-32 p-3 font-semibold text-emerald-900">Mulai</th>
-                <th className="w-32 p-3 font-semibold text-emerald-900">Deadline</th>
-                <th className="w-48 p-3 font-semibold text-emerald-900">Hasil Tugas</th>
+                {urutan.map((k) => (
+                  <th key={k} draggable onDragStart={(e) => { setTarik(k); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", `kolom:${k}`); }}
+                    onDragOver={(e) => { e.preventDefault(); if (tarik !== k) setSasaran(k); }} onDragLeave={() => setSasaran(null)}
+                    onDrop={(e) => { e.preventDefault(); const d = e.dataTransfer.getData("text/plain"); pindahKolom(d.startsWith("kolom:") ? d.slice(6) : tarik, k); }} onDragEnd={() => { setTarik(null); setSasaran(null); }}
+                    className={`${KOLOM_LEBAR[k]} cursor-grab select-none p-3 font-semibold text-emerald-900 ${tarik === k ? "opacity-40" : ""} ${sasaran === k ? "border-l-2 border-emerald-600 bg-emerald-100" : ""}`}
+                    title="Seret untuk memindah kolom" data-testid={`th-${k}`}>
+                    <span className="inline-flex items-center gap-1"><GripVertical size={11} className="text-emerald-700/30" />{header[k]}</span>
+                  </th>
+                ))}
               </tr>
             </thead>
             <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
@@ -83,7 +115,7 @@ export default function TableView({
                     onToggleSelect={() => toggleSelect(t.id)} onSaveCell={onSaveCell}
                     onEdit={onEdit} onMove={onMove} onArchive={onArchive} onUnarchive={onUnarchive} onDelete={onDelete}
                     arsipMode={arsipMode} isSpv={isSpv} myAnggotaId={myAnggotaId} onSetujui={onSetujui}
-                    refreshLists={refreshLists} refreshLabels={refreshLabels} refreshAnggota={refreshAnggota} />
+                    refreshLists={refreshLists} refreshLabels={refreshLabels} refreshAnggota={refreshAnggota} urutan={urutan} />
                 ))}
                 {tasks.length === 0 && (
                   <tr><td colSpan={12} className="p-8 text-center text-sm text-emerald-800/60">{emptyText}</td></tr>
@@ -94,6 +126,31 @@ export default function TableView({
         </div>
       </div>
     </DndContext>
+  );
+}
+
+const KOLOM_LEBAR = { tipe: "", status: "", r: "w-36", a: "w-36", c: "w-36", i: "w-32", prioritas: "w-28", mulai: "w-32", deadline: "w-32", hasil: "w-48" };
+
+// Alternatif tanpa seret (mis. di HP/trackpad): naik/turun + kembalikan ke urutan bawaan.
+function AturKolom({ urutan, setUrutan }) {
+  const geser = (i, d) => { const u = [...urutan]; [u[i], u[i + d]] = [u[i + d], u[i]]; setUrutan(u); };
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50" data-testid="atur-kolom"><Columns3 size={12} /> Atur kolom</button>
+      </PopoverTrigger>
+      <PopoverContent className="w-56 p-2" align="end">
+        <p className="mb-1 text-[10px] font-semibold uppercase text-emerald-800/60">Urutan kolom</p>
+        {urutan.map((k, i) => (
+          <div key={k} className="flex items-center gap-1 rounded px-1 py-0.5 text-xs hover:bg-emerald-50">
+            <span className="flex-1 text-emerald-950">{KOLOM_NAMA[k]}</span>
+            <button disabled={i === 0} onClick={() => geser(i, -1)} className="rounded p-0.5 text-emerald-700 disabled:opacity-20" aria-label={`Naikkan ${KOLOM_NAMA[k]}`}><ArrowUp size={12} /></button>
+            <button disabled={i === urutan.length - 1} onClick={() => geser(i, 1)} className="rounded p-0.5 text-emerald-700 disabled:opacity-20" aria-label={`Turunkan ${KOLOM_NAMA[k]}`}><ArrowDown size={12} /></button>
+          </div>
+        ))}
+        <button onClick={() => setUrutan(KOLOM_DEFAULT)} className="mt-1 flex w-full items-center justify-center gap-1 rounded border border-emerald-100 py-1 text-[11px] text-emerald-800 hover:bg-emerald-50"><RotateCcw size={11} /> Urutan bawaan</button>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -146,7 +203,7 @@ function ColumnHeader({ label, items, onCreate, onUpdate, onDelete, refresh }) {
   );
 }
 
-function Row({ task, idx, lists, labels, labelMap, listMap, anggotaAll, anggotaMap, divisiList, currentDivisiId, selected, anySelected, onToggleSelect, onSaveCell, onEdit, onMove, onArchive, onUnarchive, onDelete, arsipMode, isSpv = true, myAnggotaId = null, onSetujui = null, refreshLists, refreshLabels, refreshAnggota }) {
+function Row({ task, idx, lists, labels, labelMap, listMap, anggotaAll, anggotaMap, divisiList, currentDivisiId, selected, anySelected, onToggleSelect, onSaveCell, onEdit, onMove, onArchive, onUnarchive, onDelete, arsipMode, isSpv = true, myAnggotaId = null, onSetujui = null, refreshLists, refreshLabels, refreshAnggota, urutan = KOLOM_DEFAULT }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
   const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 };
   const isKonten = !!task.konten_id;
@@ -156,6 +213,100 @@ function Row({ task, idx, lists, labels, labelMap, listMap, anggotaAll, anggotaM
   const canDef = (isSpv || myRoles.includes("A")) && !isKonten;
   const canWork = isSpv || myRoles.includes("R");
   const raciExclude = [task.penerima_tugas_id, task.pemberi_id].filter(Boolean);
+  const sel = {
+    tipe: (
+      <td className="p-2">{isKonten ? <span className="whitespace-nowrap text-[11px] font-semibold text-emerald-900">{KONTEN_JENIS[task.konten_jenis] || "Konten"}</span> : <CellSelectSimple value={task.kategori} options={TIPES.map((t) => ({ id: t, nama: t }))} onChange={(v) => onSaveCell(task.id, { kategori: v })} testId={`row-tipe-${task.id}`} />}</td>
+    ),
+    status: (
+      <td className="p-2">
+        {isKonten ? <KontenStatus t={task} /> : isRutin ? (
+          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-purple-100 px-2.5 py-1 text-[11px] font-semibold text-purple-800">
+            <Repeat size={10} /> On Tracker
+          </span>
+        ) : (task.list_id && !listMap[task.list_id]) || ["MENUNGGU_REVIEW", "REVISI", "TERKENDALA"].includes(task.status) ? (
+          // List milik divisi lain (delegasi) → tampilkan status sebagai badge statis
+          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${STATUS_COLORS[task.status] || STATUS_COLORS.BELUM_MULAI}`} data-testid={`row-status-${task.id}`}>
+            {STATUS_LABELS[task.status] || task.status}
+          </span>
+        ) : (
+          !canWork ? (
+            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${STATUS_COLORS[task.status] || STATUS_COLORS.BELUM_MULAI}`}>{STATUS_LABELS[task.status] || task.status}</span>
+          ) :
+          <CellSelectWithAdd value={task.list_id} options={lists} onChange={(v) => onSaveCell(task.id, { list_id: v })}
+            onAddInline={async (nama) => { await createTaskList({ nama, divisi_id: currentDivisiId }); refreshLists(); }} testId={`row-list-${task.id}`} placeholder="—" />
+        )}
+      </td>
+    ),
+    r: (
+      <td className="p-2">
+        <PersonSelect compact value={task.penerima_tugas_id} anggotaAll={anggotaAll} divisiList={divisiList} disabled={!canDef}
+          onChange={(v) => onSaveCell(task.id, { penerima_tugas_id: v })} placeholder="—" testId={`row-raci-r-${task.id}`} />
+      </td>
+    ),
+    a: (
+      <td className="p-2">
+        <PersonSelect compact value={task.pemberi_id} anggotaAll={anggotaAll} divisiList={divisiList} disabled={!canDef}
+          onChange={(v) => onSaveCell(task.id, { pemberi_id: v })} placeholder="—" testId={`row-raci-a-${task.id}`} />
+      </td>
+    ),
+    c: (
+      <td className="p-2">
+        <PeopleSelect compact value={task.consulted_ids || []} anggotaAll={anggotaAll} divisiList={divisiList} exclude={raciExclude} disabled={!canDef}
+          onChange={(v) => onSaveCell(task.id, { consulted_ids: v })} placeholder="+ C" testId={`row-raci-c-${task.id}`} />
+      </td>
+    ),
+    i: (
+      <td className="p-2">
+        <PeopleSelect compact value={task.informed_ids || []} anggotaAll={anggotaAll} divisiList={divisiList} exclude={[...raciExclude, ...(task.consulted_ids || [])]} disabled={!canDef}
+          onChange={(v) => onSaveCell(task.id, { informed_ids: v })} placeholder="+ I" testId={`row-raci-i-${task.id}`} />
+      </td>
+    ),
+    prioritas: (
+      <td className="p-2">
+        <PrioritasCell task={task} disabled={!canDef} onSaveCell={onSaveCell} />
+      </td>
+    ),
+    mulai: (
+      <td className="p-2">
+        <input type="date" defaultValue={task.tanggal_mulai || ""}
+          onBlur={(e) => e.target.value !== (task.tanggal_mulai || "") && onSaveCell(task.id, { tanggal_mulai: e.target.value || null })}
+          className={`w-full rounded border-transparent bg-transparent px-2 py-1 text-xs hover:border-emerald-200 focus:border-emerald-400 focus:text-emerald-900 focus:outline-none ${task.tanggal_mulai ? "text-emerald-900" : "text-emerald-800/25"}`}
+          data-testid={`row-mulai-${task.id}`} />
+      </td>
+    ),
+    deadline: (
+      <td className="p-2">
+        <input type="date" defaultValue={task.deadline || ""} disabled={!canDef}
+          onBlur={(e) => e.target.value !== (task.deadline || "") && onSaveCell(task.id, { deadline: e.target.value || null })}
+          className={`w-full rounded border-transparent bg-transparent px-2 py-1 text-xs hover:border-emerald-200 focus:border-emerald-400 focus:text-emerald-900 focus:outline-none ${task.deadline ? "text-emerald-900" : "text-emerald-800/25"}`}
+          data-testid={`row-deadline-${task.id}`} />
+        {task.deadline && (
+          <input type="time" defaultValue={task.deadline_jam || ""} disabled={!canDef} key={`${task.id}-${task.deadline_jam || ""}`}
+            onBlur={(e) => e.target.value !== (task.deadline_jam || "") && onSaveCell(task.id, { deadline_jam: e.target.value || "" })}
+            className="w-full rounded border-transparent bg-transparent px-2 py-0.5 text-[11px] text-emerald-800/80 hover:border-emerald-200 focus:border-emerald-400 focus:outline-none"
+            data-testid={`row-deadline-jam-${task.id}`} />
+        )}
+      </td>
+    ),
+    hasil: (
+      <td className="max-w-[220px] p-2" data-testid={`row-hasil-${task.id}`}>
+        {task.hasil_link ? (
+          <a href={task.hasil_link} target="_blank" rel="noopener noreferrer" data-testid={`row-hasil-link-${task.id}`}
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200">
+            Link ↗
+          </a>
+        ) : null}
+        {task.hasil_catatan ? (
+          <p className="mt-1 line-clamp-2 break-words text-[10px] text-emerald-800/70">{task.hasil_catatan}</p>
+        ) : null}
+        {!task.hasil_link && !task.hasil_catatan && <span className="text-xs text-emerald-800/30">—</span>}
+        {task.status === "MENUNGGU_REVIEW" && canDef && onSetujui && (
+          <button onClick={() => onSetujui(task.id)} data-testid={`row-setujui-${task.id}`}
+            className="mt-1 block rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-800">Setujui</button>
+        )}
+      </td>
+    ),
+  };
 
   return (
     <tr ref={setNodeRef} style={style}
@@ -175,8 +326,9 @@ function Row({ task, idx, lists, labels, labelMap, listMap, anggotaAll, anggotaM
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <button onClick={() => onEdit(task)} className="block w-full truncate text-left font-medium text-emerald-950 hover:text-emerald-700 hover:underline" data-testid={`row-nama-${task.id}`}>{task.nama}</button>
-            {(isMoved || myRoles.length > 0 || task.brief_link || task.status === "REVISI" || task.pengajuan_pindah) && (
+            {(isMoved || myRoles.length > 0 || task.brief_link || task.status === "REVISI" || task.pengajuan_pindah || task.update_baru) && (
               <div className="mt-1 flex flex-wrap items-center gap-1">
+                <UpdateBadge u={task.update_baru} />
                 {task.pengajuan_pindah && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800" title={`Diajukan pindah ke ${task.pengajuan_pindah.ke_nama}`}>PINDAH?</span>}
                 {isMoved && <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[9px] font-bold text-red-700">BARU</span>}
                 {task.status === "REVISI" && (
@@ -210,82 +362,7 @@ function Row({ task, idx, lists, labels, labelMap, listMap, anggotaAll, anggotaM
         </div>
       </td>
 
-      <td className="p-2">{isKonten ? <span className="whitespace-nowrap text-[11px] font-semibold text-emerald-900">{KONTEN_JENIS[task.konten_jenis] || "Konten"}</span> : <CellSelectSimple value={task.kategori} options={TIPES.map((t) => ({ id: t, nama: t }))} onChange={(v) => onSaveCell(task.id, { kategori: v })} testId={`row-tipe-${task.id}`} />}</td>
-
-      <td className="p-2">
-        {isKonten ? <KontenStatus t={task} /> : isRutin ? (
-          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-purple-100 px-2.5 py-1 text-[11px] font-semibold text-purple-800">
-            <Repeat size={10} /> On Tracker
-          </span>
-        ) : (task.list_id && !listMap[task.list_id]) || ["MENUNGGU_REVIEW", "REVISI", "TERKENDALA"].includes(task.status) ? (
-          // List milik divisi lain (delegasi) → tampilkan status sebagai badge statis
-          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${STATUS_COLORS[task.status] || STATUS_COLORS.BELUM_MULAI}`} data-testid={`row-status-${task.id}`}>
-            {STATUS_LABELS[task.status] || task.status}
-          </span>
-        ) : (
-          !canWork ? (
-            <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${STATUS_COLORS[task.status] || STATUS_COLORS.BELUM_MULAI}`}>{STATUS_LABELS[task.status] || task.status}</span>
-          ) :
-          <CellSelectWithAdd value={task.list_id} options={lists} onChange={(v) => onSaveCell(task.id, { list_id: v })}
-            onAddInline={async (nama) => { await createTaskList({ nama, divisi_id: currentDivisiId }); refreshLists(); }} testId={`row-list-${task.id}`} placeholder="—" />
-        )}
-      </td>
-
-      <td className="p-2">
-        <PersonSelect compact value={task.penerima_tugas_id} anggotaAll={anggotaAll} divisiList={divisiList} disabled={!canDef}
-          onChange={(v) => onSaveCell(task.id, { penerima_tugas_id: v })} placeholder="—" testId={`row-raci-r-${task.id}`} />
-      </td>
-      <td className="p-2">
-        <PersonSelect compact value={task.pemberi_id} anggotaAll={anggotaAll} divisiList={divisiList} disabled={!canDef}
-          onChange={(v) => onSaveCell(task.id, { pemberi_id: v })} placeholder="—" testId={`row-raci-a-${task.id}`} />
-      </td>
-      <td className="p-2">
-        <PeopleSelect compact value={task.consulted_ids || []} anggotaAll={anggotaAll} divisiList={divisiList} exclude={raciExclude} disabled={!canDef}
-          onChange={(v) => onSaveCell(task.id, { consulted_ids: v })} placeholder="+ C" testId={`row-raci-c-${task.id}`} />
-      </td>
-      <td className="p-2">
-        <PeopleSelect compact value={task.informed_ids || []} anggotaAll={anggotaAll} divisiList={divisiList} exclude={[...raciExclude, ...(task.consulted_ids || [])]} disabled={!canDef}
-          onChange={(v) => onSaveCell(task.id, { informed_ids: v })} placeholder="+ I" testId={`row-raci-i-${task.id}`} />
-      </td>
-
-      <td className="p-2">
-        <PrioritasCell task={task} disabled={!canDef} onSaveCell={onSaveCell} />
-      </td>
-
-      <td className="p-2">
-        <input type="date" defaultValue={task.tanggal_mulai || ""}
-          onBlur={(e) => e.target.value !== (task.tanggal_mulai || "") && onSaveCell(task.id, { tanggal_mulai: e.target.value || null })}
-          className={`w-full rounded border-transparent bg-transparent px-2 py-1 text-xs hover:border-emerald-200 focus:border-emerald-400 focus:text-emerald-900 focus:outline-none ${task.tanggal_mulai ? "text-emerald-900" : "text-emerald-800/25"}`}
-          data-testid={`row-mulai-${task.id}`} />
-      </td>
-      <td className="p-2">
-        <input type="date" defaultValue={task.deadline || ""} disabled={!canDef}
-          onBlur={(e) => e.target.value !== (task.deadline || "") && onSaveCell(task.id, { deadline: e.target.value || null })}
-          className={`w-full rounded border-transparent bg-transparent px-2 py-1 text-xs hover:border-emerald-200 focus:border-emerald-400 focus:text-emerald-900 focus:outline-none ${task.deadline ? "text-emerald-900" : "text-emerald-800/25"}`}
-          data-testid={`row-deadline-${task.id}`} />
-        {task.deadline && (
-          <input type="time" defaultValue={task.deadline_jam || ""} disabled={!canDef} key={`${task.id}-${task.deadline_jam || ""}`}
-            onBlur={(e) => e.target.value !== (task.deadline_jam || "") && onSaveCell(task.id, { deadline_jam: e.target.value || "" })}
-            className="w-full rounded border-transparent bg-transparent px-2 py-0.5 text-[11px] text-emerald-800/80 hover:border-emerald-200 focus:border-emerald-400 focus:outline-none"
-            data-testid={`row-deadline-jam-${task.id}`} />
-        )}
-      </td>
-      <td className="max-w-[220px] p-2" data-testid={`row-hasil-${task.id}`}>
-        {task.hasil_link ? (
-          <a href={task.hasil_link} target="_blank" rel="noopener noreferrer" data-testid={`row-hasil-link-${task.id}`}
-            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-200">
-            Link ↗
-          </a>
-        ) : null}
-        {task.hasil_catatan ? (
-          <p className="mt-1 line-clamp-2 break-words text-[10px] text-emerald-800/70">{task.hasil_catatan}</p>
-        ) : null}
-        {!task.hasil_link && !task.hasil_catatan && <span className="text-xs text-emerald-800/30">—</span>}
-        {task.status === "MENUNGGU_REVIEW" && canDef && onSetujui && (
-          <button onClick={() => onSetujui(task.id)} data-testid={`row-setujui-${task.id}`}
-            className="mt-1 block rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-800">Setujui</button>
-        )}
-      </td>
+      {urutan.map((k) => <Fragment key={k}>{sel[k]}</Fragment>)}
     </tr>
   );
 }

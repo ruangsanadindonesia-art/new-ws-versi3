@@ -17,6 +17,18 @@ export function KontenStatus({ t }) {
   return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold ${kontenWarna(t.konten_status)}`} data-testid={`konten-status-${t.id}`}>{KONTEN_STATUS[t.konten_status] || t.konten_status}</span>;
 }
 
+// Tanda ada update dari orang lain yang belum saya lihat (chat, status, revisi, dll.). Hilang setelah tugas dibuka.
+export function UpdateBadge({ u }) {
+  if (!u?.jumlah) return null;
+  const teks = u.chat ? `${u.chat} chat${u.jumlah > u.chat ? ` +${u.jumlah - u.chat}` : ""}` : `${u.jumlah} update`;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-red-500 px-1.5 py-0.5 text-[9px] font-bold text-white" title={`${u.oleh || "Seseorang"}: ${u.terakhir || ""}`} data-testid="update-badge">
+      <span className="relative flex h-1.5 w-1.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75" /><span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" /></span>
+      {teks}
+    </span>
+  );
+}
+
 // Fixed system types (drives routing to Rutin Tracker)
 export const TIPES = ["PROJECT", "HARIAN", "MINGGUAN", "BULANAN"];
 export const KATEGORI_LABEL = {

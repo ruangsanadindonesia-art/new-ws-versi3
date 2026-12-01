@@ -217,6 +217,11 @@ class Task(TaskBase):
     archived_at: Optional[str] = None
 
 
+class TaskOut(Task):
+    # Hanya di respons daftar: ringkasan aktivitas orang lain yang belum saya lihat (chat, status, dll.).
+    update_baru: Optional[dict] = None
+
+
 class TaskUpdate(BaseModel):
     model_config = ConfigDict(extra="ignore")
     nama: Optional[str] = None
@@ -534,7 +539,54 @@ async def _log_raci_changes(task_id: str, user: dict, before: dict, after: dict)
                 await _log_activity(task_id, user, "raci", f"Ditambahkan sebagai {label}: {await _anggota_nama(added)}")
 
 
-@api_router.get("/tasks", response_model=List[Task])
+# ============ TANDA UPDATE BELUM DILIHAT (per orang, per tugas) ============
+UPDATE_KINDS = ("comment", "status", "revisi", "hasil", "review", "approve", "pindah", "raci", "move")
+_UPDATE_BASELINE: dict = {}
+
+
+async def _update_baseline() -> str:
+    """Aktivitas sebelum fitur ini aktif tidak dianggap baru (supaya tidak semua tugas langsung bertanda)."""
+    if not _UPDATE_BASELINE.get("at"):
+        d = await db.app_meta.find_one({"id": "update_baseline"}, {"_id": 0})
+        if not d:
+            d = {"id": "update_baseline", "at": now_iso()}
+            await db.app_meta.update_one({"id": "update_baseline"}, {"$setOnInsert": d}, upsert=True)
+            d = await db.app_meta.find_one({"id": "update_baseline"}, {"_id": 0}) or d
+        _UPDATE_BASELINE["at"] = d["at"]
+    return _UPDATE_BASELINE["at"]
+
+
+async def _tandai_update(rows: List[dict], user: dict) -> List[dict]:
+    if not rows:
+        return rows
+    ids = [r["id"] for r in rows]
+    batas = max(await _update_baseline(), (datetime.now(timezone.utc) - timedelta(days=30)).isoformat())
+    seen = {d["task_id"]: d["at"] async for d in db.task_dilihat.find({"user_id": user["user_id"], "task_id": {"$in": ids}}, {"_id": 0})}
+    per: dict = {}
+    async for a in db.task_activity.find({"task_id": {"$in": ids}, "created_at": {"$gt": batas}, "user_id": {"$ne": user["user_id"]},
+                                          "kind": {"$in": list(UPDATE_KINDS)}},
+                                         {"_id": 0, "task_id": 1, "kind": 1, "text": 1, "actor_name": 1, "created_at": 1}).sort("created_at", 1):
+        if a["created_at"] <= seen.get(a["task_id"], ""):
+            continue
+        u = per.setdefault(a["task_id"], {"jumlah": 0, "chat": 0, "jenis": []})
+        u["jumlah"] += 1
+        u["chat"] += 1 if a["kind"] == "comment" else 0
+        if a["kind"] not in u["jenis"]:
+            u["jenis"].append(a["kind"])
+        u.update({"terakhir": (a.get("text") or "")[:140], "oleh": a.get("actor_name"), "at": a["created_at"]})
+    for r in rows:
+        r["update_baru"] = per.get(r["id"])
+    return rows
+
+
+@api_router.post("/tasks/{task_id}/dilihat")
+async def tandai_dilihat(task_id: str, user: dict = Depends(get_current_user)):
+    await db.task_dilihat.update_one({"user_id": user["user_id"], "task_id": task_id},
+                                     {"$set": {"at": now_iso()}}, upsert=True)
+    return {"ok": True}
+
+
+@api_router.get("/tasks", response_model=List[TaskOut])
 async def list_tasks(
     kategori: Optional[str] = None,
     status: Optional[str] = None,
@@ -604,7 +656,7 @@ async def list_tasks(
                 return []
             q["pemberi_id"] = scope["anggota_id"]
     rows = await db.tasks.find(q, {"_id": 0}).sort([("urutan", 1), ("created_at", -1)]).to_list(3000)
-    return rows
+    return await _tandai_update(rows, user)
 
 
 @api_router.post("/tasks", response_model=Task)
@@ -1348,6 +1400,7 @@ async def notifications_feed(user: dict = Depends(get_current_user)):
 async def task_activity(task_id: str, user: dict = Depends(get_current_user)):
     await _assert_task_access(task_id, user)
     rows = await db.task_activity.find({"task_id": task_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    await db.task_dilihat.update_one({"user_id": user["user_id"], "task_id": task_id}, {"$set": {"at": now_iso()}}, upsert=True)
     return rows
 
 
@@ -2474,6 +2527,8 @@ async def on_startup():
         await db.konten.create_index([("status", 1), ("tanggal_tayang", 1)])
         await db.tasks.create_index("konten_id", sparse=True)
         await db.tasks.create_index("konten_pemegang", sparse=True)
+        await db.task_activity.create_index([("task_id", 1), ("created_at", 1)])
+        await db.task_dilihat.create_index([("user_id", 1), ("task_id", 1)], unique=True)
         await db.amaliyah_uzur.create_index([("user_id", 1), ("tanggal", 1)], unique=True)
     except Exception:
         pass

@@ -772,7 +772,10 @@ def build_konten_router(srv) -> APIRouter:
     @router.get("/{kid}")
     async def detail(kid: str, user: dict = Depends(get_current_user)):
         a = await _akses(user)
-        return (await _hiasi([await _ambil(kid)], a["st"]))[0]
+        k = await _ambil(kid)
+        if k.get("task_id") and user.get("user_id"):  # membuka kartu = update tugasnya sudah dilihat
+            await db.task_dilihat.update_one({"user_id": user["user_id"], "task_id": k["task_id"]}, {"$set": {"at": _now()}}, upsert=True)
+        return (await _hiasi([k], a["st"]))[0]
 
     def _boleh_peran(a: dict, k: dict, peran: str) -> bool:
         return a["lead"] or (bool(a["anggota_id"]) and _orang(a["st"], k["jenis"]).get(peran) == a["anggota_id"])

@@ -12,7 +12,7 @@ import {
   bulkArchiveTasks, bulkUnarchiveTasks,
   listTaskLists, listTaskLabels, listDivisi, listAnggota, markSeenTasks, moveTask,
   importExcel, anggotaAnalytics, revisiTask, submitReview, approveTask, sasaranOverview,
-  ajukanPindah, putuskanPindah, pindahMenunggu,
+  ajukanPindah, putuskanPindah, pindahMenunggu, tandaiDilihat,
 } from "@/lib/api";
 import KanbanBoard from "./tasks/KanbanBoard";
 import StatusBoard from "./tasks/StatusBoard";
@@ -202,7 +202,13 @@ export default function Tasks() {
   };
 
   const openNew = () => { setEditing(null); setForm({ ...emptyForm, divisi_id: myDivisiId || divisiId, list_id: lists.find((l) => !l.is_done)?.id || null, penerima_tugas_id: myAnggotaId, pemberi_id: myAnggotaId }); setTaskDialogOpen(true); };
-  const openEdit = (t) => { if (t.konten_id) { navigate(`/konten?buka=${t.konten_id}`); return; } setEditing(t); setForm({ ...emptyForm, ...t, tanggal_mulai: t.tanggal_mulai || "", deadline: t.deadline || "", deadline_jam: t.deadline_jam || "", prioritas: t.prioritas || "", label_ids: t.label_ids || [], consulted_ids: t.consulted_ids || [], informed_ids: t.informed_ids || [] }); setTaskDialogOpen(true); };
+  // Membuka tugas = update di dalamnya dianggap sudah dilihat (tanda merah hilang).
+  const tandaiBaca = (t) => {
+    if (!t?.update_baru) return;
+    setTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, update_baru: null } : x)));
+    tandaiDilihat(t.id).catch(() => {});
+  };
+  const openEdit = (t) => { tandaiBaca(t); if (t.konten_id) { navigate(`/konten?buka=${t.konten_id}`); return; } setEditing(t); setForm({ ...emptyForm, ...t, tanggal_mulai: t.tanggal_mulai || "", deadline: t.deadline || "", deadline_jam: t.deadline_jam || "", prioritas: t.prioritas || "", label_ids: t.label_ids || [], consulted_ids: t.consulted_ids || [], informed_ids: t.informed_ids || [] }); setTaskDialogOpen(true); };
   const openMove = (t) => { setMoveTaskState(t); setMoveOpen(true); };
 
   // keepOpen: dipakai tombol "Simpan & kirim untuk review" — simpan dulu, lalu aksi review menutup dialog.
@@ -447,7 +453,7 @@ export default function Tasks() {
 
       {/* Main */}
       {view === "orang" && isTim ? (
-        <PerOrang tasks={filtered} anggota={divisiId === "ALL" ? [] : anggotaAll.filter((a) => a.divisi_id === divisiId)} anggotaMap={anggotaMap} onEdit={openEdit} />
+        <PerOrang tasks={filtered} anggota={divisiId === "ALL" ? [] : anggotaAll.filter((a) => a.divisi_id === divisiId)} anggotaMap={anggotaMap} onEdit={openEdit} divisiId={divisiId} />
       ) : view === "board" && !(isTim && divisiId !== "ALL") ? (
         <StatusBoard tasks={filtered} anggotaMap={anggotaMap} onEdit={openEdit} onPindah={pindahStatus} arsipMode={arsipMode} />
       ) : view === "board" && isTim && divisiId !== "ALL" ? (
