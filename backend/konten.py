@@ -27,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import upload_post as up
 
+PLATFORM_UP = up.PLATFORM_UP
+
 WIB = timezone(timedelta(hours=7))
 
 ALUR = {
@@ -307,6 +309,44 @@ def deadline_status(k: dict, status: str) -> tuple:
     return (date.fromisoformat(akhir) + timedelta(days=3 if status == "POSTED" else 4)).isoformat(), None
 
 
+# ---------- Antrean posting (tab di Produksi Konten) ----------
+AUTO_JENIS = {"REELS": "video", "THREADS": "teks"}  # jenis yang didukung auto-post v1
+STATE_UP = {"success": "tayang", "scheduled": "terjadwal", "pending": "diproses", "error": "gagal"}
+
+def baris_antrean(k: dict, now: datetime) -> List[dict]:
+    jobs = k.get("up_jobs") or []
+    terakhir = {}
+    for j in jobs:
+        terakhir[j.get("platform")] = j  # entri terbaru per platform Upload-Post
+    otomatis = bool(AUTO_JENIS.get(k["jenis"]))
+    out = []
+    sistem = [j for j in jobs if j.get("platform") == "-" and j.get("status") == "error"]
+    if sistem:
+        out.append({"platform": "-", "label": "Sistem", "state": "gagal", "tanggal": "", "jam": "",
+                    "pesan": sistem[-1].get("pesan") or "", "post_url": "", "perlu": True})
+    for p in (k.get("platforms") or []):
+        if p == "IKLAN":
+            continue
+        up_nama = PLATFORM_UP.get(p) if otomatis else None
+        job = terakhir.get(up_nama) if up_nama else None
+        jad = (k.get("jadwal") or {}).get(p) or {}
+        tanggal, jam = jad.get("tanggal") or k.get("tanggal_tayang") or "", jad.get("jam") or ""
+        if not otomatis:
+            state = "manual"
+        elif job and job.get("status") in STATE_UP:
+            state = STATE_UP[job["status"]]
+        else:
+            state = "belum_dikirim"
+            if tanggal and (f"{tanggal}T{jam or '23:59'}" < now.strftime("%Y-%m-%dT%H:%M")):
+                state = "lewat"
+        out.append({"platform": p, "label": (PLATFORM.get(p) or PLATFORM_KOL.get(p) or p),
+                    "state": state, "tanggal": tanggal, "jam": jam,
+                    "pesan": (job or {}).get("pesan") or "", "post_url": (job or {}).get("post_url") or "",
+                    "perlu": state in ("gagal", "lewat")})
+    return out
+
+
+
 def build_konten_router(srv) -> APIRouter:
     db = srv.db
     get_current_user, user_scope = srv.get_current_user, srv.user_scope
@@ -573,7 +613,6 @@ def build_konten_router(srv) -> APIRouter:
         return all(perf.get(p) for p in k.get("platforms") or [])
 
     # ---------- Auto-posting via Upload-Post ----------
-    AUTO_JENIS = {"REELS": "video", "THREADS": "teks"}  # jenis yang didukung auto-post v1
 
     def _upload_post_selesai(k: dict) -> bool:
         """Semua platform yang dikirim via Upload-Post sudah sukses."""
@@ -661,14 +700,16 @@ def build_konten_router(srv) -> APIRouter:
                                     ("Dijadwalkan" if terjadwal else "Dikirim") + " via Upload-Post: " + ", ".join(r["up"] for r in rencana))
         return k
 
-    async def _batalkan_terjadwal(k: dict) -> List[dict]:
-        """Batalkan job yang masih terjadwal di Upload-Post (dipakai saat jam diubah atau mode ganti ke manual)."""
+    async def _batalkan_terjadwal(k: dict, platform: Optional[str] = None) -> List[dict]:
+        """Batalkan job yang masih terjadwal di Upload-Post (saat jam diubah, mode ganti ke manual, atau dibatalkan dari antrean)."""
         jobs = list(k.get("up_jobs") or [])
         if not up.siap():
             return jobs
         async with httpx.AsyncClient(timeout=up.TIMEOUT) as client:
             for j in jobs:
                 if j.get("status") != "scheduled" or not j.get("job_id"):
+                    continue
+                if platform and j.get("platform") != platform:
                     continue
                 try:
                     await up.batal_jadwal(client, j["job_id"])
@@ -935,6 +976,45 @@ def build_konten_router(srv) -> APIRouter:
         out = [await buat_satu(it, user, a) for it in payload.items]
         return await _hiasi(out, a["st"])
 
+    @router.get("/antrean-posting")
+    async def antrean_posting(user: dict = Depends(get_current_user)):
+        a = await _akses(user)
+        rows = await db.konten.find({"status": "AKTIF", "status_konten": "POSTING"}, {"_id": 0}).sort([("tanggal_tayang", 1)]).to_list(1000)
+        now = datetime.now(WIB).replace(tzinfo=None)
+        out = []
+        for k in rows:
+            baris = baris_antrean(k, now)
+            if not baris:
+                continue
+            out.append({"id": k["id"], "kode": k["kode"], "judul": k["judul"], "jenis": k["jenis"], "jenis_label": JENIS[k["jenis"]]["label"],
+                        "mode": k.get("auto_post_mode") or "manual", "otomatis": bool(AUTO_JENIS.get(k["jenis"])),
+                        "pelaksana_id": (_orang(a["st"], k["jenis"]).get("PUBLISHER")), "platforms": baris,
+                        "perlu": sum(1 for b in baris if b["perlu"])})
+        def _awal(x):
+            waktu = [b["tanggal"] + "T" + (b["jam"] or "99:99") for b in x["platforms"] if b["tanggal"]]
+            return min(waktu) if waktu else "9999"
+        out.sort(key=lambda x: (-x["perlu"], _awal(x)))
+        return {"items": out, "perlu_tindakan": sum(x["perlu"] for x in out), "total": len(out)}
+
+    class BatalJadwalIn(BaseModel):
+        platform: str
+
+    @router.post("/{kid}/batal-jadwal")
+    async def batal_jadwal(kid: str, payload: BatalJadwalIn, user: dict = Depends(get_current_user)):
+        """Batalkan jadwal satu platform di Upload-Post (konten tetap di Posting; bisa dikirim ulang)."""
+        a = await _akses(user)
+        k = await _ambil(kid)
+        if k["status_konten"] != "POSTING" or not (_boleh_peran(a, k, "PUBLISHER") or a["lead"]):
+            raise HTTPException(400, "Jadwal hanya bisa dibatalkan saat status Posting, oleh publisher (atau lead).")
+        up_nama = PLATFORM_UP.get(payload.platform)
+        if not up_nama:
+            raise HTTPException(400, "Platform tidak didukung untuk auto-post.")
+        k["up_jobs"] = await _batalkan_terjadwal(k, up_nama)
+        await db.konten.update_one({"id": k["id"]}, {"$set": {"up_jobs": k["up_jobs"], "updated_at": _now()}})
+        if k.get("task_id"):
+            await srv._log_activity(k["task_id"], user, "status", f"Jadwal {payload.platform} dibatalkan")
+        return (await _hiasi([k], a["st"]))[0]
+
     @router.get("/{kid}")
     async def detail(kid: str, user: dict = Depends(get_current_user)):
         a = await _akses(user)
@@ -1170,7 +1250,11 @@ def build_konten_router(srv) -> APIRouter:
             k["up_jobs"] = await _batalkan_terjadwal(k)
             await db.konten.update_one({"id": k["id"]}, {"$set": {"up_jobs": k["up_jobs"]}})
         if payload.mode == "otomatis" and k["status_konten"] == "POSTING" and AUTO_JENIS.get(k["jenis"]):
-            k = await _kirim_upload_post(k, None, True, user)
+            try:
+                k = await _kirim_upload_post(k, None, True, user)
+            except HTTPException as e:  # mode tetap tersimpan; alasan tampil di antrean
+                k.setdefault("up_jobs", []).append({"platform": "-", "status": "error", "pesan": str(e.detail)[:300], "at": _now()})
+                await db.konten.update_one({"id": k["id"]}, {"$set": {"up_jobs": k["up_jobs"]}})
         return (await _hiasi([k], a["st"]))[0]
 
     @router.post("/{kid}/kirim")

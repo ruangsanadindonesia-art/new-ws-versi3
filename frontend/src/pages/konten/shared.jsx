@@ -10,6 +10,8 @@ export const K = {
   aksi: (id, p) => api.post(`/konten/${id}/aksi`, p).then((r) => r.data),
   mintaDeadline: (id, tanggal, alasan) => api.post(`/konten/${id}/minta-deadline`, { tanggal, alasan }).then((r) => r.data),
   putusDeadline: (id, setuju, catatan = "") => api.post(`/konten/${id}/putus-deadline`, { setuju, catatan }).then((r) => r.data),
+  antrean: () => api.get("/konten/antrean-posting").then((r) => r.data),
+  batalJadwal: (id, platform) => api.post(`/konten/${id}/batal-jadwal`, { platform }).then((r) => r.data),
   autoPost: (id, mode) => api.put(`/konten/${id}/auto-post`, { mode }).then((r) => r.data),
   kirimUpload: (id, platforms) => api.post(`/konten/${id}/kirim`, { platforms: platforms || null }).then((r) => r.data),
   sinkronKirim: (id) => api.post(`/konten/${id}/sinkron-kirim`).then((r) => r.data),

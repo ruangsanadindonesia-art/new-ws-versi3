@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus, Settings2, ChevronLeft, ChevronRight, LayoutGrid, CalendarDays, List, Loader2, AlertTriangle, Search, BarChart3, UserCheck } from "lucide-react";
+import { Plus, Settings2, ChevronLeft, ChevronRight, LayoutGrid, CalendarDays, List, Loader2, AlertTriangle, Search, BarChart3, UserCheck, Send } from "lucide-react";
+import Antrean from "./konten/Antrean";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +12,7 @@ import { K, JENIS_URUT, JENIS_PENDEK, JenisBadge, StatusBadge, FASE, faseOf, ymd
 import DetailKonten from "./konten/Detail";
 import BaruDialog from "./konten/Baru";
 
-const VIEWS = [["pipeline", "Pipeline", LayoutGrid], ["kalender", "Kalender", CalendarDays], ["daftar", "Daftar", List], ["performa", "Performa", BarChart3]];
+const VIEWS = [["pipeline", "Pipeline", LayoutGrid], ["kalender", "Kalender", CalendarDays], ["daftar", "Daftar", List], ["performa", "Performa", BarChart3], ["antrean", "Antrean posting", Send]];
 const akhirBulan = (b) => new Date(b.getFullYear(), b.getMonth() + 1, 0);
 
 function Kartu({ k, onBuka }) {
@@ -363,7 +364,9 @@ export default function Konten() {
   };
   useEffect(() => { K.meta().then(setMeta).catch((e) => toast.error(formatApiErr(e))); }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (view === "performa") return; setRows(null); load(); }, [view, rentangKey]);
+  const [antrean, setAntrean] = useState(null);
+  const muatAntrean = async () => { try { setAntrean(await K.antrean()); } catch (e) { toast.error(formatApiErr(e)); setAntrean({ items: [], total: 0, perlu_tindakan: 0 }); } };
+  useEffect(() => { if (view === "performa") return; if (view === "antrean") { muatAntrean(); return; } setRows(null); load(); }, [view, rentangKey]);
   // Buka konten dari tautan (mis. dari menu Tugas: /konten?buka=<id>)
   useEffect(() => {
     const id = sp.get("buka");
@@ -399,12 +402,14 @@ export default function Konten() {
 
       <Panduan meta={meta} />
 
-      <RentangBar rentang={rentang} setRentang={setRentang} />
+      {view !== "antrean" && <RentangBar rentang={rentang} setRentang={setRentang} />}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border border-emerald-200 bg-white p-1">
           {VIEWS.map(([k, l, I]) => (
             <button key={k} onClick={() => pilihView(k)} data-testid={`konten-view-${k}`}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${view === k ? "bg-emerald-900 text-white" : "text-emerald-800"}`}><I size={13} /> {l}</button>
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${view === k ? "bg-emerald-900 text-white" : "text-emerald-800"}`}><I size={13} /> {l}
+              {k === "antrean" && antrean?.perlu_tindakan > 0 && <span className="ml-0.5 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white" data-testid="antrean-badge">{antrean.perlu_tindakan}</span>}
+            </button>
           ))}
         </div>
         <div className="relative ml-auto w-full sm:w-56">
@@ -412,7 +417,7 @@ export default function Konten() {
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari kode, judul, status…" className="h-8 bg-white pl-8 text-xs" />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1" data-testid="konten-filter-jenis">
+      {view !== "antrean" && <div className="flex flex-wrap items-center gap-1" data-testid="konten-filter-jenis">
         <button onClick={() => setJenis([])} className={`rounded-full border px-2.5 py-0.5 text-[11px] ${!jenis.length ? "border-emerald-800 bg-emerald-800 text-white" : "border-emerald-200 bg-white text-emerald-900"}`}>Semua tipe</button>
         {JENIS_URUT.map((j) => (
           <button key={j} onClick={() => togJenis(j)} className={`rounded-full border px-2.5 py-0.5 text-[11px] ${jenis.includes(j) ? "border-emerald-800 bg-emerald-800 text-white" : "border-emerald-200 bg-white text-emerald-900"}`} data-testid={`konten-jenis-${j}`}>{JENIS_PENDEK[j]}</button>
@@ -421,9 +426,10 @@ export default function Konten() {
           <button onClick={() => setPunyaSaya(!punyaSaya)} className={`ml-1 flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] ${punyaSaya ? "border-amber-500 bg-amber-100 text-amber-900" : "border-emerald-200 bg-white text-emerald-900"}`} data-testid="konten-punya-saya"><UserCheck size={11} /> Pegangan saya</button>
         )}
         {view === "pipeline" && <span className="text-[10px] text-emerald-800/50">{jenis.length === 1 ? `Kolom = status ${meta.jenis[jenis[0]].label}` : "Pilih satu tipe untuk melihat kolom per status"}</span>}
-      </div>
+      </div>}
 
-      {view === "performa" ? <Performa rentang={rentang} jenis={jenis} onBuka={bukaKonten} />
+      {view === "antrean" ? <Antrean data={antrean} bisaAtur={meta.bisa_kelola || (meta.anggota_id && meta.peran?.PUBLISHER?.id === meta.anggota_id)} onBuka={bukaKonten} onChanged={muatAntrean} />
+        : view === "performa" ? <Performa rentang={rentang} jenis={jenis} onBuka={bukaKonten} />
         : rows === null ? <div className="grid place-items-center p-12"><Loader2 className="animate-spin text-emerald-800" /></div>
         : view === "pipeline" ? <Pipeline rows={filtered} jenis={jenis} meta={meta} onBuka={bukaKonten} />
         : view === "kalender" ? <Kalender rows={filtered} bulan={bulan} onBuka={bukaKonten} meta={meta} />
