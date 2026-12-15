@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus, Settings2, ChevronLeft, ChevronRight, LayoutGrid, CalendarDays, List, Loader2, AlertTriangle, Search, BarChart3, UserCheck } from "lucide-react";
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -166,17 +167,85 @@ function Top({ judul, list, key2, onBuka }) {
   );
 }
 
-function Performa({ bulan, jenis, onBuka }) {
+// Rentang tanggal dipakai bersama semua mode (pipeline, kalender, daftar, performa).
+function RentangBar({ rentang, setRentang }) {
+  const hari = (n) => { const d = new Date(); const sampai = ymd(d); d.setDate(d.getDate() - (n - 1)); return { dari: ymd(d), sampai }; };
+  const bulanIni = () => { const d = new Date(); return { dari: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), sampai: ymd(akhirBulan(d)) }; };
+  const geserBulan = (n) => { const d = new Date(`${rentang.dari}T00:00:00`); const a = new Date(d.getFullYear(), d.getMonth() + n, 1); setRentang({ dari: ymd(a), sampai: ymd(akhirBulan(a)) }); };
+  const aktif = (r) => r.dari === rentang.dari && r.sampai === rentang.sampai;
+  const preset = [["Bulan ini", bulanIni()], ["7 hari", hari(7)], ["30 hari", hari(30)]];
+  const bulanLabel = new Date(`${rentang.dari}T00:00:00`).toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-100 bg-white px-2 py-1.5" data-testid="konten-rentang">
+      <div className="flex items-center gap-1">
+        <Button size="sm" variant="outline" className="h-7 w-7 p-0" onClick={() => geserBulan(-1)} aria-label="Bulan sebelumnya"><ChevronLeft size={14} /></Button>
+        <span className="min-w-[110px] text-center text-xs font-semibold text-emerald-950">{bulanLabel}</span>
+        <Button size="sm" variant="outline" className="h-7 w-7 p-0" onClick={() => geserBulan(1)} aria-label="Bulan berikutnya"><ChevronRight size={14} /></Button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {preset.map(([l, r]) => (
+          <button key={l} onClick={() => setRentang(r)} className={`rounded-full border px-2.5 py-0.5 text-[11px] ${aktif(r) ? "border-emerald-800 bg-emerald-800 text-white" : "border-emerald-200 text-emerald-900"}`}>{l}</button>
+        ))}
+      </div>
+      <div className="ml-auto flex items-center gap-1.5 text-[11px] text-emerald-800/70">
+        <label htmlFor="rt-dari">Dari</label>
+        <Input id="rt-dari" type="date" value={rentang.dari} max={rentang.sampai} onChange={(e) => e.target.value && setRentang({ ...rentang, dari: e.target.value })} className="h-7 w-36 bg-white text-xs" data-testid="rentang-dari" />
+        <label htmlFor="rt-sampai">sampai</label>
+        <Input id="rt-sampai" type="date" value={rentang.sampai} min={rentang.dari} onChange={(e) => e.target.value && setRentang({ ...rentang, sampai: e.target.value })} className="h-7 w-36 bg-white text-xs" data-testid="rentang-sampai" />
+      </div>
+    </div>
+  );
+}
+
+// Grafik garis performa per hari tayang (pilih metrik).
+const METRIK_GRAFIK = [["views", "Views", "#0f766e"], ["reach", "Reach", "#2563eb"], ["inter", "Interaksi", "#db2777"], ["leads", "Leads", "#d97706"]];
+function GrafikPerforma({ harian }) {
+  const [aktif, setAktif] = useState(["views", "inter", "leads"]);
+  const data = harian.map((h) => ({ ...h, label: new Date(`${h.tanggal}T00:00:00`).toLocaleDateString("id-ID", { day: "numeric", month: "short" }) }));
+  const tog = (m) => setAktif(aktif.includes(m) ? aktif.filter((x) => x !== m) : [...aktif, m]);
+  return (
+    <section className="rounded-xl border border-emerald-100 bg-white p-4" data-testid="grafik-performa">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <p className="text-sm font-semibold text-emerald-950">Tren per hari tayang</p>
+        <div className="ml-auto flex flex-wrap gap-1">
+          {METRIK_GRAFIK.map(([m, l, w]) => (
+            <button key={m} onClick={() => tog(m)} aria-pressed={aktif.includes(m)} className={`rounded-full border px-2.5 py-0.5 text-[11px] ${aktif.includes(m) ? "text-white" : "border-slate-200 bg-white text-slate-500"}`}
+              style={aktif.includes(m) ? { background: w, borderColor: w } : undefined}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {data.length < 2 ? <p className="py-10 text-center text-xs text-emerald-800/60">Butuh minimal dua hari tayang berdata untuk grafik garis.</p> : (
+        <div className="h-72 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={fmt} />
+              <Tooltip formatter={(v) => fmt(v)} labelFormatter={(l, p) => `${l} · ${p?.[0]?.payload?.konten ?? 0} konten`} />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
+              {METRIK_GRAFIK.filter(([m]) => aktif.includes(m)).map(([m, l, w]) => (
+                <Line key={m} type="monotone" dataKey={m} name={l} stroke={w} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Performa({ rentang, jenis, onBuka }) {
   const [d, setD] = useState(null);
   useEffect(() => {
     setD(null);
-    K.rekap({ dari: ymd(bulan), sampai: ymd(akhirBulan(bulan)), ...(jenis.length ? { jenis: jenis.join(",") } : {}) }).then(setD).catch((e) => toast.error(formatApiErr(e)));
-  }, [bulan, jenis]);
+    K.rekap({ dari: rentang.dari, sampai: rentang.sampai, ...(jenis.length ? { jenis: jenis.join(",") } : {}) }).then(setD).catch((e) => toast.error(formatApiErr(e)));
+  }, [rentang.dari, rentang.sampai, jenis]);
   if (!d) return <div className="grid place-items-center p-12"><Loader2 className="animate-spin text-emerald-800" /></div>;
-  if (!d.jumlah_konten) return <div className="rounded-xl border border-dashed border-emerald-200 bg-white p-8 text-center text-sm text-emerald-800/70">Belum ada performa untuk bulan & tipe ini. Performa diisi publisher saat konten berstatus Laporan.</div>;
+  if (!d.jumlah_konten) return <div className="rounded-xl border border-dashed border-emerald-200 bg-white p-8 text-center text-sm text-emerald-800/70">Belum ada performa untuk rentang & tipe ini. Performa diisi publisher saat konten berstatus Laporan.</div>;
   return (
     <div className="space-y-4" data-testid="konten-performa">
-      <p className="text-xs text-emerald-800/70">{d.jumlah_konten} konten berdata performa (tayang bulan ini). ER = interaksi ÷ reach. Leads = DM, tanya harga, tanya program, voice note.</p>
+      <GrafikPerforma harian={d.harian || []} />
+      <p className="text-xs text-emerald-800/70">{d.jumlah_konten} konten berdata performa (tayang pada rentang ini). ER = interaksi ÷ reach. Leads = DM, tanya harga, tanya program, voice note.</p>
       <div className="grid gap-4 lg:grid-cols-2">
         <Top judul="Views tertinggi" list={d.top_views} key2="views" onBuka={onBuka} />
         <Top judul="Leads terbanyak" list={d.top_leads} key2="leads" onBuka={onBuka} />
@@ -275,7 +344,9 @@ export default function Konten() {
   const [meta, setMeta] = useState(null);
   const [rows, setRows] = useState(null);
   const [view, setView] = useState(() => { try { return localStorage.getItem("ws_konten_view") || "pipeline"; } catch { return "pipeline"; } });
-  const [bulan, setBulan] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
+  const [rentang, setRentangRaw] = useState(() => { const d = new Date(); return { dari: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), sampai: ymd(akhirBulan(d)) }; });
+  const setRentang = (r) => { if (r.dari && r.sampai && r.dari <= r.sampai) setRentangRaw(r); else toast.error("Tanggal awal harus sebelum tanggal akhir"); };
+  const bulan = new Date(`${rentang.dari}T00:00:00`); // bulan grid kalender
   const [jenis, setJenis] = useState([]);
   const [punyaSaya, setPunyaSaya] = useState(false);
   const [q, setQ] = useState("");
@@ -284,16 +355,15 @@ export default function Konten() {
   const [sp, setSp] = useSearchParams();
 
   const pilihView = (v) => { setView(v); try { localStorage.setItem("ws_konten_view", v); } catch { /* abaikan */ } };
-  const pakaiBulan = view !== "pipeline";
-  const bulanKey = pakaiBulan ? ymd(bulan) : "";
+  const rentangKey = `${rentang.dari}|${rentang.sampai}`;
   const load = async () => {
     try {
-      setRows(await K.list(pakaiBulan ? { dari: ymd(bulan), sampai: ymd(akhirBulan(bulan)), arsip: true } : {}));
+      setRows(await K.list({ dari: rentang.dari, sampai: rentang.sampai, arsip: view !== "pipeline" }));
     } catch (e) { toast.error(formatApiErr(e)); setRows([]); }
   };
   useEffect(() => { K.meta().then(setMeta).catch((e) => toast.error(formatApiErr(e))); }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (view === "performa") return; setRows(null); load(); }, [view, bulanKey]);
+  useEffect(() => { if (view === "performa") return; setRows(null); load(); }, [view, rentangKey]);
   // Buka konten dari tautan (mis. dari menu Tugas: /konten?buka=<id>)
   useEffect(() => {
     const id = sp.get("buka");
@@ -329,6 +399,7 @@ export default function Konten() {
 
       <Panduan meta={meta} />
 
+      <RentangBar rentang={rentang} setRentang={setRentang} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border border-emerald-200 bg-white p-1">
           {VIEWS.map(([k, l, I]) => (
@@ -336,13 +407,6 @@ export default function Konten() {
               className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${view === k ? "bg-emerald-900 text-white" : "text-emerald-800"}`}><I size={13} /> {l}</button>
           ))}
         </div>
-        {pakaiBulan && (
-          <div className="flex items-center gap-1">
-            <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={() => setBulan(new Date(bulan.getFullYear(), bulan.getMonth() - 1, 1))} aria-label="Bulan sebelumnya"><ChevronLeft size={14} /></Button>
-            <span className="min-w-[120px] text-center text-sm font-semibold text-emerald-950">{bulan.toLocaleDateString("id-ID", { month: "long", year: "numeric" })}</span>
-            <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={() => setBulan(new Date(bulan.getFullYear(), bulan.getMonth() + 1, 1))} aria-label="Bulan berikutnya"><ChevronRight size={14} /></Button>
-          </div>
-        )}
         <div className="relative ml-auto w-full sm:w-56">
           <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-emerald-700/60" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari kode, judul, status…" className="h-8 bg-white pl-8 text-xs" />
@@ -359,7 +423,7 @@ export default function Konten() {
         {view === "pipeline" && <span className="text-[10px] text-emerald-800/50">{jenis.length === 1 ? `Kolom = status ${meta.jenis[jenis[0]].label}` : "Pilih satu tipe untuk melihat kolom per status"}</span>}
       </div>
 
-      {view === "performa" ? <Performa bulan={bulan} jenis={jenis} onBuka={bukaKonten} />
+      {view === "performa" ? <Performa rentang={rentang} jenis={jenis} onBuka={bukaKonten} />
         : rows === null ? <div className="grid place-items-center p-12"><Loader2 className="animate-spin text-emerald-800" /></div>
         : view === "pipeline" ? <Pipeline rows={filtered} jenis={jenis} meta={meta} onBuka={bukaKonten} />
         : view === "kalender" ? <Kalender rows={filtered} bulan={bulan} onBuka={bukaKonten} meta={meta} />

@@ -29,8 +29,8 @@ WIB = timezone(timedelta(hours=7))
 ALUR = {
     "VIDEO": ["IDE", "SCRIPTING", "SHOOTING", "SHOOTED", "EDITING", "REVIEW", "REVISI", "POSTING", "POSTED", "LAPORAN", "SELESAI"],
     "DESAIN": ["IDE", "SCRIPTING", "SCRIPTED", "DESIGN", "REVIEW", "REVISI", "POSTING", "POSTED", "LAPORAN", "SELESAI"],
-    "VIDEO_IKLAN": ["IDE", "SCRIPTING", "SHOOTING", "SHOOTED", "EDITING", "REVIEW", "REVISI", "EDITED", "IKLAN_AKTIF", "LAPORAN", "SELESAI"],
-    "DESAIN_IKLAN": ["IDE", "SCRIPTING", "SCRIPTED", "DESIGN", "REVIEW", "REVISI", "DESIGNED", "IKLAN_AKTIF", "LAPORAN", "SELESAI"],
+    "VIDEO_IKLAN": ["IDE", "SCRIPTING", "SHOOTING", "SHOOTED", "EDITING", "REVIEW", "REVISI", "SELESAI"],
+    "DESAIN_IKLAN": ["IDE", "SCRIPTING", "SCRIPTED", "DESIGN", "REVIEW", "REVISI", "SELESAI"],
     "TEKS": ["SCRIPTING", "SCRIPTED", "POSTING", "POSTED", "LAPORAN", "SELESAI"],
     "KOL": ["SHORTLIST", "OUTREACH", "DEAL", "BRIEF", "DRAFT", "REVIEW", "REVISI", "POSTING", "POSTED", "LAPORAN", "SELESAI"],
 }
@@ -60,7 +60,7 @@ JENIS: Dict[str, dict] = {
     "SINGLE": {"label": "Single image", "prefix": "RS", "platform": True, "slot": [],
                "field": F_DASAR + [["naskah_url", "Naskah desain", "url"], ["brief", "Brief singkat", "area"]]},
     "THREADS": {"label": "Threads", "prefix": "TH", "platform": False, "slot": [["07:30", "Post 1"], ["12:00", "Post 2"], ["15:30", "Post 3"]],
-                "field": [["label", "Utas", "teks"], ["format", "Format", "teks"], ["hook", "Hook", "area"], ["isi", "Isi", "area"],
+                "field": [["label", "Utas", "teks"], ["format", "Format", "teks"], ["lampiran_url", "Link lampiran", "url"], ["hook", "Hook", "area"], ["isi", "Isi", "area"],
                           ["cta", "CTA", "area"], ["bucket", "Bucket", "bucket"], ["pilar", "Pilar", "teks"]],
                 "metrik": [["views", "Views"], ["likes", "Likes"], ["replies", "Replies"], ["reposts", "Reposts"], ["quotes", "Quotes"],
                            ["shares", "Shares"], ["link_clicks", "Klik link"], ["profile_visits", "Kunjungan profil"], ["follows", "Follow"]]},
@@ -126,12 +126,10 @@ PEMEGANG = {
     "DESAIN": {"LEAD": _sampai(ALUR["DESAIN"], "POSTED"),
                "PRODUKSI": {"SCRIPTED", "DESIGN", "REVIEW", "REVISI", "POSTING", "POSTED"},
                "PUBLISHER": {"POSTING", "POSTED", "LAPORAN", "SELESAI"}},
-    "VIDEO_IKLAN": {"LEAD": _sampai(ALUR["VIDEO_IKLAN"], "IKLAN_AKTIF"),
-                    "PRODUKSI": {"SHOOTED", "EDITING", "REVIEW", "REVISI", "EDITED"},
-                    "IKLAN": {"EDITED", "IKLAN_AKTIF", "LAPORAN", "SELESAI"}},
-    "DESAIN_IKLAN": {"LEAD": _sampai(ALUR["DESAIN_IKLAN"], "IKLAN_AKTIF"),
-                     "PRODUKSI": {"SCRIPTED", "DESIGN", "REVIEW", "REVISI", "DESIGNED"},
-                     "IKLAN": {"DESIGNED", "IKLAN_AKTIF", "LAPORAN", "SELESAI"}},
+    "VIDEO_IKLAN": {"LEAD": _sampai(ALUR["VIDEO_IKLAN"], "SELESAI"),
+                    "PRODUKSI": {"SHOOTED", "EDITING", "REVIEW", "REVISI"}},
+    "DESAIN_IKLAN": {"LEAD": _sampai(ALUR["DESAIN_IKLAN"], "SELESAI"),
+                     "PRODUKSI": {"SCRIPTED", "DESIGN", "REVIEW", "REVISI"}},
     "TEKS": {"LEAD": {"SCRIPTING", "SCRIPTED", "POSTING", "POSTED"}, "PENULIS": {"SCRIPTING"},
              "PUBLISHER": {"SCRIPTED", "POSTING", "POSTED", "LAPORAN", "SELESAI"}},
     "KOL": {"LEAD": _sampai(ALUR["KOL"], "POSTED"),
@@ -144,9 +142,9 @@ PELAKSANA = {
     "DESAIN": {"IDE": "LEAD", "SCRIPTING": "LEAD", "SCRIPTED": _P, "DESIGN": _P, "REVIEW": "LEAD", "REVISI": _P,
                "POSTING": "PUBLISHER", "POSTED": "PUBLISHER", "LAPORAN": "PUBLISHER", "SELESAI": "PUBLISHER"},
     "VIDEO_IKLAN": {"IDE": "LEAD", "SCRIPTING": "LEAD", "SHOOTING": "LEAD", "SHOOTED": _P, "EDITING": _P, "REVIEW": "LEAD", "REVISI": _P,
-                    "EDITED": "IKLAN", "IKLAN_AKTIF": "IKLAN", "LAPORAN": "IKLAN", "SELESAI": "IKLAN"},
+                    "SELESAI": "LEAD"},
     "DESAIN_IKLAN": {"IDE": "LEAD", "SCRIPTING": "LEAD", "SCRIPTED": _P, "DESIGN": _P, "REVIEW": "LEAD", "REVISI": _P,
-                     "DESIGNED": "IKLAN", "IKLAN_AKTIF": "IKLAN", "LAPORAN": "IKLAN", "SELESAI": "IKLAN"},
+                     "SELESAI": "LEAD"},
     "TEKS": {"SCRIPTING": "PENULIS", "SCRIPTED": "PUBLISHER", "POSTING": "PUBLISHER", "POSTED": "PUBLISHER", "LAPORAN": "PUBLISHER", "SELESAI": "PUBLISHER"},
     "KOL": {"SHORTLIST": "LEAD", "OUTREACH": "PUBLISHER", "DEAL": "PUBLISHER", "BRIEF": "LEAD", "DRAFT": "PUBLISHER", "REVIEW": "LEAD",
             "REVISI": "PUBLISHER", "POSTING": "PUBLISHER", "POSTED": "PUBLISHER", "LAPORAN": "PUBLISHER", "SELESAI": "PUBLISHER"},
@@ -187,20 +185,16 @@ AKSI = {
         "SHOOTING": [["lanjut", "Shooting selesai → ke editor", "SHOOTED", "LEAD", None]],
         "SHOOTED": [["mulai", "Mulai edit", "EDITING", _P, None]],
         "EDITING": [_SETOR_VIDEO],
-        "REVIEW": [["setujui", "Setujui → ke tim iklan", "EDITED", "LEAD", None], _REVISI],
+        "REVIEW": [["setujui", "Setujui → selesai", "SELESAI", "LEAD", None], _REVISI],
         "REVISI": [["setor", "Setor revisi → review", "REVIEW", _P, "hasil"]],
-        "EDITED": [["pasang", "Iklan sudah dipasang", "IKLAN_AKTIF", "IKLAN", "iklan"]],
-        "IKLAN_AKTIF": [_LAP_IKLAN],
     },
     "DESAIN_IKLAN": {
         "IDE": [["mulai", "Mulai tulis naskah", "SCRIPTING", "LEAD", None]],
         "SCRIPTING": [["lanjut", "Naskah selesai → ke desainer", "SCRIPTED", "LEAD", None]],
         "SCRIPTED": [["mulai", "Mulai desain", "DESIGN", _P, None]],
         "DESIGN": [_SETOR_DESAIN],
-        "REVIEW": [["setujui", "Setujui → ke tim iklan", "DESIGNED", "LEAD", None], _REVISI],
+        "REVIEW": [["setujui", "Setujui → selesai", "SELESAI", "LEAD", None], _REVISI],
         "REVISI": [["setor", "Setor revisi → review", "REVIEW", _P, "hasil"]],
-        "DESIGNED": [["pasang", "Iklan sudah dipasang", "IKLAN_AKTIF", "IKLAN", "iklan"]],
-        "IKLAN_AKTIF": [_LAP_IKLAN],
     },
     "TEKS": {
         "SCRIPTING": [["lanjut", "Copy selesai → siap posting", "SCRIPTED", "PENULIS", None]],
@@ -620,9 +614,19 @@ def build_konten_router(srv) -> APIRouter:
             n += 1
         return n
 
+    async def migrasi_iklan_v4() -> int:
+        """Konten iklan lama di tahap Edited/Designed/Iklan aktif/Laporan → Selesai (tahap tim iklan dihapus)."""
+        n = 0
+        async for k in db.konten.find({"jenis": {"$in": ["REELS", "CAROUSEL", "SINGLE"]}, "platforms": ["IKLAN"],
+                                       "status_konten": {"$in": ["EDITED", "DESIGNED", "IKLAN_AKTIF", "LAPORAN"]}}, {"_id": 0}):
+            await _ubah_status(k, "SELESAI", SISTEM, "tahap tim iklan dihapus; editing dianggap selesai")
+            n += 1
+        return n
+
     async def _loop():
         try:
             await migrasi_v3()
+            await migrasi_iklan_v4()
         except Exception:  # noqa: BLE001
             pass
         while True:
@@ -924,7 +928,7 @@ def build_konten_router(srv) -> APIRouter:
         sudah_jadi = k["status_konten"] in ("POSTING", "POSTED", "LAPORAN", "SELESAI")
         tgl = max(_hari_ini().isoformat(), k["tanggal_tayang"])
         doc = await buat_satu(KontenIn(jenis=k["jenis"], judul=f"{k['judul']} (iklan)"[:300], platforms=["IKLAN"], tanggal_tayang=tgl,
-                                       isi=isi, status="EDITED" if sudah_jadi and k["jenis"] == "REELS" else "DESIGNED" if sudah_jadi else None),
+                                       isi=isi, status="SELESAI" if sudah_jadi else None),
                               user, a)
         if k.get("hasil_url"):
             await db.konten.update_one({"id": doc["id"]}, {"$set": {"hasil_url": k["hasil_url"], "sumber_kode": k["kode"]}})
@@ -986,6 +990,7 @@ def build_konten_router(srv) -> APIRouter:
         rows = await db.konten.find(f, {"_id": 0}).to_list(5000)
         INTER = ("likes", "comments", "saves", "shares", "replies", "reposts", "quotes", "sticker_taps", "reaksi", "clicks")
         grup: Dict[str, Dict[str, dict]] = {"jenis": {}, "platform": {}, "pilar": {}, "bucket": {}}
+        harian: Dict[str, dict] = {}
         top = []
         iklan_tot = {"konten": 0, "spend": 0, "leads": 0, "pendaftaran": 0}
         for k in rows:
@@ -1007,6 +1012,10 @@ def build_konten_router(srv) -> APIRouter:
                 for x in tot:
                     g[x] += v[x]
             lab = JENIS[k["jenis"]]["label"] + (" · Iklan" if is_iklan(k) else "")
+            h = harian.setdefault(k["tanggal_tayang"], {"tanggal": k["tanggal_tayang"], "konten": 0, "views": 0, "reach": 0, "inter": 0, "leads": 0})
+            h["konten"] += 1
+            for x in ("views", "reach", "inter", "leads"):
+                h[x] += tot[x]
             for dim, key in (("jenis", lab), ("pilar", k.get("pilar") or "—"), ("bucket", k.get("bucket") or "—")):
                 g = grup[dim].setdefault(key, {"konten": 0, **{x: 0 for x in tot}})
                 g["konten"] += 1
@@ -1021,6 +1030,7 @@ def build_konten_router(srv) -> APIRouter:
 
         iklan_tot["cpl"] = round(iklan_tot["spend"] / iklan_tot["leads"]) if iklan_tot["leads"] else None
         return {"jumlah_konten": len(rows), **{d: rapi(v) for d, v in grup.items()}, "iklan": iklan_tot,
+                "harian": sorted(harian.values(), key=lambda x: x["tanggal"]),
                 "top_views": sorted(top, key=lambda x: -x["views"])[:5], "top_leads": sorted(top, key=lambda x: -x["leads"])[:5]}
 
     @router.put("/pengaturan/peran")
