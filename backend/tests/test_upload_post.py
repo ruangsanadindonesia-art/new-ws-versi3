@@ -97,3 +97,8 @@ def test_status_dan_ringkasan(monkeypatch):
             return up.ringkas_hasil(r)
     s = asyncio.run(main())
     assert s["status"] == "completed" and s["results"][0]["post_url"] == "https://instagram.com/p/1"
+
+
+def test_jadwal_sudah_lewat():
+    assert up.jadwal_sudah_lewat("2000-01-01", "09:00") is True
+    assert up.jadwal_sudah_lewat("2099-01-01", "09:00") is False

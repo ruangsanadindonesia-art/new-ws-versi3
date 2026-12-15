@@ -67,6 +67,13 @@ def waktu_jadwal(tanggal: str, jam: str) -> str:
     return f"{tanggal}T{(jam or '09:00')}:00"
 
 
+def jadwal_sudah_lewat(tanggal: str, jam: str, zona: str = "Asia/Jakarta") -> bool:
+    """True bila jam posting (dalam zona `zona`) sudah lewat. Upload-Post hanya menerima jadwal di masa depan."""
+    from zoneinfo import ZoneInfo
+    waktu = datetime.strptime(f"{tanggal} {jam or '09:00'}", "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(zona))
+    return waktu <= datetime.now(ZoneInfo(zona))
+
+
 def _headers(api_key: str) -> Dict[str, str]:
     return {"Authorization": f"Apikey {api_key}"}
 
