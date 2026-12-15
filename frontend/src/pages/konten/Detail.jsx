@@ -139,6 +139,63 @@ function DeadlineProduksi({ k, meta, jalan, busy }) {
   );
 }
 
+// Auto-posting via Upload-Post (Reels & Threads). Publisher memilih mode, lalu kirim sekarang atau biarkan otomatis sesuai jadwal.
+const AUTO_OK = ["REELS", "THREADS"];
+const STATUS_UP = { success: ["Tayang", "bg-emerald-100 text-emerald-800"], pending: ["Diproses", "bg-sky-100 text-sky-800"],
+  scheduled: ["Dijadwalkan", "bg-violet-100 text-violet-800"], error: ["Gagal", "bg-red-100 text-red-700"] };
+function AutoPosting({ k, meta, jalan, busy }) {
+  const bisaAtur = meta.bisa_kelola || (meta.anggota_id && meta.peran?.PUBLISHER?.id === meta.anggota_id);
+  const jobs = k.up_jobs || [];
+  const [mode, setMode] = useState(k.auto_post_mode || "manual");
+  useEffect(() => setMode(k.auto_post_mode || "manual"), [k.auto_post_mode]);
+  if (!AUTO_OK.includes(k.jenis) || k.status_konten !== "POSTING") return null;
+  const terakhir = {};
+  jobs.forEach((j) => { terakhir[j.platform] = j; });
+  return (
+    <section className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-3" data-testid="auto-posting">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs font-semibold text-violet-950">Kirim otomatis (Upload-Post)</p>
+        {bisaAtur ? (
+          <div className="ml-auto flex rounded-md border border-violet-200 bg-white p-0.5 text-[11px]" role="group" aria-label="Mode kirim">
+            {[["manual", "Manual"], ["otomatis", "Otomatis sesuai jadwal"]].map(([m, l]) => (
+              <button key={m} type="button" disabled={busy} onClick={() => { setMode(m); jalan(() => K.autoPost(k.id, m), m === "otomatis" ? "Mode otomatis: dijadwalkan sesuai jam tiap platform" : "Mode manual"); }}
+                className={`rounded px-2 py-0.5 ${mode === m ? "bg-violet-700 text-white" : "text-violet-900"}`} aria-pressed={mode === m} data-testid={`mode-${m}`}>{l}</button>
+            ))}
+          </div>
+        ) : <span className="ml-auto text-[11px] text-violet-900">Mode: {k.auto_post_mode === "otomatis" ? "otomatis" : "manual"}</span>}
+      </div>
+      {k.jenis === "REELS" && !k.hasil_url && (
+        <p className="text-[11px] text-amber-800">Isi link hasil video (Drive dengan akses "Anyone with the link") dulu.</p>
+      )}
+      {Object.keys(terakhir).length > 0 && (
+        <ul className="divide-y divide-violet-100 rounded-md bg-white text-[11px]">
+          {Object.entries(terakhir).map(([p, j]) => {
+            const [label, cls] = STATUS_UP[j.status] || [j.status, "bg-slate-100 text-slate-700"];
+            return (
+              <li key={p} className="flex items-center gap-2 px-2 py-1.5" data-testid={`up-${p}`}>
+                <span className="w-20 shrink-0 font-medium capitalize">{p}</span>
+                <span className={`rounded px-1.5 py-px font-semibold ${cls}`}>{label}</span>
+                {j.scheduled_date && <span className="text-emerald-800/60">{j.scheduled_date.replace("T", " ")}</span>}
+                {j.post_url && <LinkBuka href={j.post_url} label="Buka post" />}
+                {j.status === "error" && <span className="truncate text-red-700" title={j.pesan}>{j.pesan}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {bisaAtur && (
+        <div className="flex flex-wrap gap-2">
+          {mode === "manual" && (
+            <Button size="sm" disabled={busy || !k.hasil_url} onClick={() => jalan(() => K.kirimUpload(k.id), "Dikirim ke Upload-Post")} className="h-8 bg-violet-700 text-xs text-white hover:bg-violet-800" data-testid="kirim-sekarang">Kirim sekarang</Button>
+          )}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => jalan(() => K.sinkronKirim(k.id), "Status diperbarui")} className="h-8 text-xs">Perbarui status</Button>
+        </div>
+      )}
+      <p className="text-[10px] text-violet-900/70">Link tayang terisi otomatis dari Upload-Post. Platform yang gagal bisa dikirim ulang lewat tombol kirim.</p>
+    </section>
+  );
+}
+
 function PerformaForm({ k, meta, onSaved }) {
   const def = meta.jenis[k.jenis];
   const plats = k.platforms || [];
@@ -217,13 +274,21 @@ export default function DetailKonten({ k, meta, onClose, onSaved }) {
             <div className="flex flex-wrap gap-1.5">{naskah.map(([x, l]) => <LinkBuka key={x} href={k[x]} label={l} />)}{k.hasil_url && <LinkBuka href={k.hasil_url} label={k.jenis === "KOL" ? "Draft kreator" : "Hasil"} />}</div>
           )}
           {aktif && <PanelAksi k={k} meta={meta} jalan={jalan} busy={busy} />}
+          {aktif && <AutoPosting k={k} meta={meta} jalan={jalan} busy={busy} />}
           {aktif && <DeadlineProduksi k={k} meta={meta} jalan={jalan} busy={busy} />}
 
           <section className="space-y-2">
-            <JadwalEditor platforms={k.platforms || []} jadwal={jadwal} setJadwal={setJadwal} label={(p) => platformLabel(meta, p)}
-              iklan={k.iklan} teks={k.grup === "TEKS"} disabled={!aktif || !meta.bisa_kelola} />
-            {!meta.bisa_kelola && aktif && <p className="text-[10px] text-emerald-800/50">Jadwal hanya bisa diubah lead konten. Butuh waktu tambahan? Pakai “Minta perpanjangan”.</p>}
-            {meta.bisa_kelola && jadwalBerubah && <Button size="sm" disabled={busy} onClick={() => jalan(() => K.ubah(k.id, { jadwal }), "Jadwal disimpan — target tugas ikut digeser")} className="h-8 bg-emerald-900 text-xs text-white" data-testid="kt-simpan-jadwal">Simpan jadwal</Button>}
+            {(() => {
+              const publisherAtur = aktif && k.status_konten === "POSTING" && meta.anggota_id && meta.peran?.PUBLISHER?.id === meta.anggota_id;
+              const bisaJadwal = aktif && (meta.bisa_kelola || publisherAtur);
+              return (<>
+                <JadwalEditor platforms={k.platforms || []} jadwal={jadwal} setJadwal={setJadwal} label={(p) => platformLabel(meta, p)}
+                  iklan={k.iklan} teks={k.grup === "TEKS"} disabled={!bisaJadwal} />
+                {!bisaJadwal && aktif && <p className="text-[10px] text-emerald-800/50">Jadwal hanya bisa diubah lead konten. Saat status Posting, publisher bisa mengatur jam tiap platform. Butuh waktu tambahan? Pakai “Minta perpanjangan”.</p>}
+                {publisherAtur && !meta.bisa_kelola && <p className="text-[10px] text-violet-900/80">Sebagai publisher, jam posting yang Anda atur dipakai untuk kirim otomatis.</p>}
+                {bisaJadwal && jadwalBerubah && <Button size="sm" disabled={busy} onClick={() => jalan(() => K.ubah(k.id, { jadwal }), "Jadwal disimpan — target tugas ikut digeser")} className="h-8 bg-emerald-900 text-xs text-white" data-testid="kt-simpan-jadwal">Simpan jadwal</Button>}
+              </>);
+            })()}
           </section>
 
           {tampilLink && (
