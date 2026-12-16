@@ -51,7 +51,7 @@ export default function DonasiPublik() {
                         {p.deskripsi && <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{p.deskripsi}</p>}
                       </div>
                       <span className="shrink-0 rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">
-                        {p.persen}%
+                        {p.persen >= 100 ? "Target tercapai" : `${p.persen}%`}
                       </span>
                     </div>
                     <div className="mt-4 h-3 w-full overflow-hidden rounded-full bg-slate-100">
@@ -98,7 +98,7 @@ export default function DonasiPublik() {
                     <li key={i} className="flex items-center justify-between gap-3 py-2 text-sm">
                       <span className="min-w-0">
                         <span className="font-medium text-slate-900">{d.nama}</span>
-                        <span className="block truncate text-xs text-slate-500">
+                        <span className="block break-words text-xs text-slate-500">
                           {d.program} · {tanggalPendek(d.tanggal)}
                         </span>
                       </span>
