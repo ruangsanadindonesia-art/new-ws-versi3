@@ -255,3 +255,14 @@ export const mediaFileUrl = (id) => `${API}/media/${id}/unduh`;
 export const tandaiDilihat = (id) => api.post(`/tasks/${id}/dilihat`).then((r) => r.data);
 export const getTask = (id) => api.get(`/tasks/${id}`).then((r) => r.data);
 export const monitoringAmaliyah = (params) => api.get("/monitoring/amaliyah", { params }).then((r) => r.data);
+
+// ============ DONASI (beasiswa guru ngaji & imam masjid) ============
+export const donasiPublik = () => api.get("/donasi/publik/ringkasan").then((r) => r.data);
+export const donasiListProgram = () => api.get("/donasi/admin/program").then((r) => r.data);
+export const donasiBuatProgram = (p) => api.post("/donasi/admin/program", p).then((r) => r.data);
+export const donasiUbahProgram = (id, p) => api.put(`/donasi/admin/program/${id}`, p).then((r) => r.data);
+export const donasiListMasuk = (program_id) =>
+  api.get("/donasi/admin/masuk", { params: program_id ? { program_id } : {} }).then((r) => r.data);
+export const donasiCatatMasuk = (p) => api.post("/donasi/admin/masuk", p).then((r) => r.data);
+export const donasiUbahMasuk = (id, p) => api.put(`/donasi/admin/masuk/${id}`, p).then((r) => r.data);
+export const donasiHapusMasuk = (id) => api.delete(`/donasi/admin/masuk/${id}`).then((r) => r.data);

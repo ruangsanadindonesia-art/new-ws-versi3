@@ -18,6 +18,8 @@ import AuthCallback from "@/pages/auth/AuthCallback";
 import Pending from "@/pages/auth/Pending";
 import Harian from "@/pages/Harian";
 import Laporan from "@/pages/Laporan";
+import DonasiPublik from "@/pages/donasi/Publik";
+import DonasiKelola from "@/pages/donasi/Kelola";
 import Pengaturan from "@/pages/Pengaturan";
 import MediaTim from "@/pages/MediaTim";
 import Konten from "@/pages/Konten";
@@ -30,6 +32,7 @@ function AppRouter() {
   }
   return (
     <Routes>
+      <Route path="/donasi" element={<DonasiPublik />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/pending" element={<Pending />} />
@@ -40,6 +43,7 @@ function AppRouter() {
         <Route path="/pengaturan" element={<Pengaturan />} />
         <Route path="/media" element={<MediaTim />} />
         <Route path="/konten" element={<Konten />} />
+        <Route path="/donasi-kelola" element={<ProtectedRoute requireSpv><DonasiKelola /></ProtectedRoute>} />
         <Route path="/beranda" element={<Dashboard />} />
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/tugas-rutin" element={<TugasRutin />} />

@@ -128,7 +128,8 @@ async def _assert_bulk_task_access(ids: List[str], user: dict) -> List[dict]:
 
 PUBLIC_PATHS = {"/api", "/api/"}
 AUTH_PUBLIC_PREFIXES = ("/api/auth/register", "/api/auth/login", "/api/auth/google", "/api/auth/config", "/api/auth/me", "/api/auth/logout",
-                        "/api/mcp")  # /api/mcp mengautentikasi API key sendiri (agent_mcp.py)
+                        "/api/mcp",  # /api/mcp mengautentikasi API key sendiri (agent_mcp.py)
+                        "/api/donasi/publik")  # halaman publik donasi: hanya data agregat
 
 
 @app.middleware("http")
@@ -2480,6 +2481,8 @@ api_router.include_router(build_media_router(_sys.modules[__name__]))
 from konten import build_konten_router
 konten_router = build_konten_router(_sys.modules[__name__])
 api_router.include_router(konten_router)
+from donasi import build_donasi_router
+api_router.include_router(build_donasi_router(_sys.modules[__name__]))
 
 # Include router
 app.include_router(api_router)
