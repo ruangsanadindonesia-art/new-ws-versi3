@@ -70,6 +70,50 @@ def _deret_harian(donasi: List[dict], hari_ini: date, hari: int = 30) -> List[di
              "nominal": harian.get((batas + timedelta(days=i)).isoformat(), 0)} for i in range(hari)]
 
 
+def _kumulatif(donasi: List[dict], hari_ini: date, hari: int = 30) -> List[dict]:
+    """Dana terkumpul kumulatif per hari (termasuk donasi sebelum jendela `hari`)."""
+    batas = hari_ini - timedelta(days=hari - 1)
+    base = 0
+    per_hari: dict = {}
+    for d in donasi:
+        try:
+            t = date.fromisoformat(d.get("tanggal", ""))
+        except ValueError:
+            continue
+        if t < batas:
+            base += int(d["nominal"])
+        elif t <= hari_ini:
+            per_hari[t.isoformat()] = per_hari.get(t.isoformat(), 0) + int(d["nominal"])
+    out, run = [], base
+    for i in range(hari):
+        t = (batas + timedelta(days=i)).isoformat()
+        run += per_hari.get(t, 0)
+        out.append({"tanggal": t, "nominal": run})
+    return out
+
+
+def _harian_per_program(programs: List[dict], donasi: List[dict], hari_ini: date, hari: int = 30) -> List[dict]:
+    """Deret harian dengan satu kolom per program aktif (untuk grafik batang bertumpuk)."""
+    batas = hari_ini - timedelta(days=hari - 1)
+    ids = [p["id"] for p in programs]
+    tabel = {(i, (batas + timedelta(days=k)).isoformat()): 0 for i in ids for k in range(hari)}
+    for d in donasi:
+        pid = d.get("program_id")
+        if pid not in ids:
+            continue
+        key = (pid, d.get("tanggal", ""))
+        if key in tabel:
+            tabel[key] += int(d["nominal"])
+    out = []
+    for k in range(hari):
+        t = (batas + timedelta(days=k)).isoformat()
+        row = {"tanggal": t}
+        for pid in ids:
+            row[pid] = tabel[(pid, t)]
+        out.append(row)
+    return out
+
+
 def _donatur_bernama(donasi: List[dict], nama_program: dict, batas: int) -> List[dict]:
     """Hanya donatur yang memilih tampil nama. Urut terbaru."""
     rows = sorted(
@@ -127,6 +171,7 @@ def ringkas_publik(programs: List[dict], donasi: List[dict], hari_ini: date) -> 
             "selesai": selesai,
             "hari_tersisa": hari_tersisa,
             "harian": _deret_harian(donasi_p, hari_ini),
+            "kumulatif": _kumulatif(donasi_p, hari_ini),
             "donatur": _donatur_bernama(donasi_p, nama_program, 20),
         })
 
@@ -140,6 +185,7 @@ def ringkas_publik(programs: List[dict], donasi: List[dict], hari_ini: date) -> 
         "program": daftar_program,
         "donatur": _donatur_bernama(donasi_aktif, nama_program, 50),
         "harian": _deret_harian(donasi, hari_ini),
+        "harian_per_program": _harian_per_program(aktif, donasi, hari_ini),
         "diperbarui": hari_ini.isoformat(),
     }
 

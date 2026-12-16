@@ -78,3 +78,22 @@ def test_target_nol_tidak_error_dan_persen_dibatasi_100():
 
     prog[0]["target"] = 10
     assert ringkas_publik(prog, don, HARI_INI)["program"][0]["persen"] == 100
+
+
+def test_kumulatif_naik_dan_berakhir_di_total_program():
+    out = ringkas_publik(PROGRAM, DONASI, HARI_INI)
+    p1 = {p["id"]: p for p in out["program"]}["p1"]
+    kum = [k["nominal"] for k in p1["kumulatif"]]
+    assert len(kum) == 30
+    assert all(a <= b for a, b in zip(kum, kum[1:]))
+    assert kum[-1] == p1["terkumpul"] == 5_000_000
+
+
+def test_harian_per_program_kolom_sesuai_program_aktif():
+    out = ringkas_publik(PROGRAM, DONASI, HARI_INI)
+    baris = out["harian_per_program"]
+    assert len(baris) == 30
+    last = baris[-1]
+    assert last["tanggal"] == "2026-12-16"
+    assert last["p1"] == 2_000_000
+    assert "p2" not in last  # program nonaktif tidak punya kolom
