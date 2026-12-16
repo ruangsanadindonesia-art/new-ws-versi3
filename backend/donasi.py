@@ -55,6 +55,37 @@ def _tanggal_valid(s: str) -> str:
 
 
 # ------------------------------------------------------------------ logika murni (mudah diuji)
+def _deret_harian(donasi: List[dict], hari_ini: date, hari: int = 30) -> List[dict]:
+    """Deret nominal per hari untuk `hari` hari terakhir, termasuk hari ini."""
+    batas = hari_ini - timedelta(days=hari - 1)
+    harian: dict = {}
+    for d in donasi:
+        try:
+            t = date.fromisoformat(d.get("tanggal", ""))
+        except ValueError:
+            continue
+        if batas <= t <= hari_ini:
+            harian[t.isoformat()] = harian.get(t.isoformat(), 0) + int(d["nominal"])
+    return [{"tanggal": (batas + timedelta(days=i)).isoformat(),
+             "nominal": harian.get((batas + timedelta(days=i)).isoformat(), 0)} for i in range(hari)]
+
+
+def _donatur_bernama(donasi: List[dict], nama_program: dict, batas: int) -> List[dict]:
+    """Hanya donatur yang memilih tampil nama. Urut terbaru."""
+    rows = sorted(
+        (d for d in donasi if d.get("tampil_nama") and (d.get("nama_donatur") or "").strip()),
+        key=lambda d: (d.get("tanggal", ""), d.get("dibuat_at", "")),
+        reverse=True,
+    )[:batas]
+    return [{
+        "nama": d["nama_donatur"].strip(),
+        "nominal": int(d["nominal"]),
+        "tanggal": d["tanggal"],
+        "program_id": d.get("program_id"),
+        "program": nama_program.get(d.get("program_id"), ""),
+    } for d in rows]
+
+
 def ringkas_publik(programs: List[dict], donasi: List[dict], hari_ini: date) -> dict:
     """Bentuk data publik. Tidak mengembalikan catatan internal dan tidak menyebut nama yang anonim."""
     terkumpul: dict = {}
@@ -65,58 +96,50 @@ def ringkas_publik(programs: List[dict], donasi: List[dict], hari_ini: date) -> 
         jumlah[pid] = jumlah.get(pid, 0) + 1
 
     nama_program = {p["id"]: p.get("nama", "") for p in programs}
+    aktif = [p for p in programs if p.get("aktif", True)]
+    aktif_ids = {p["id"] for p in aktif}
+    sejak_7 = (hari_ini - timedelta(days=6)).isoformat()
+
     daftar_program = []
-    for p in programs:
-        if not p.get("aktif", True):
-            continue
+    for p in aktif:
+        pid = p["id"]
         target = int(p.get("target", 0))
-        dana = terkumpul.get(p["id"], 0)
+        dana = terkumpul.get(pid, 0)
+        donasi_p = [d for d in donasi if d.get("program_id") == pid]
+        selesai = p.get("selesai")
+        hari_tersisa = None
+        if selesai:
+            try:
+                hari_tersisa = max(0, (date.fromisoformat(selesai) - hari_ini).days)
+            except ValueError:
+                hari_tersisa = None
         daftar_program.append({
-            "id": p["id"],
+            "id": pid,
             "nama": p.get("nama", ""),
             "deskripsi": p.get("deskripsi", ""),
             "target": target,
             "terkumpul": dana,
+            "sisa": max(0, target - dana),
             "persen": min(100, round(dana * 100 / target)) if target else 0,
-            "jumlah_donasi": jumlah.get(p["id"], 0),
+            "jumlah_donasi": jumlah.get(pid, 0),
+            "donasi_7_hari": sum(1 for d in donasi_p if d.get("tanggal", "") >= sejak_7),
             "mulai": p.get("mulai"),
-            "selesai": p.get("selesai"),
+            "selesai": selesai,
+            "hari_tersisa": hari_tersisa,
+            "harian": _deret_harian(donasi_p, hari_ini),
+            "donatur": _donatur_bernama(donasi_p, nama_program, 20),
         })
 
-    # Daftar nama hanya untuk donasi yang diizinkan tampil.
-    daftar_nama = sorted(
-        (d for d in donasi if d.get("tampil_nama") and (d.get("nama_donatur") or "").strip()),
-        key=lambda d: (d.get("tanggal", ""), d.get("dibuat_at", "")),
-        reverse=True,
-    )[:50]
-    donatur = [{
-        "nama": d["nama_donatur"].strip(),
-        "nominal": int(d["nominal"]),
-        "tanggal": d["tanggal"],
-        "program": nama_program.get(d.get("program_id"), ""),
-    } for d in daftar_nama]
-
-    # Deret harian 30 hari terakhir untuk grafik.
-    harian: dict = {}
-    batas = hari_ini - timedelta(days=29)
-    for d in donasi:
-        try:
-            t = date.fromisoformat(d.get("tanggal", ""))
-        except ValueError:
-            continue
-        if batas <= t <= hari_ini:
-            harian[t.isoformat()] = harian.get(t.isoformat(), 0) + int(d["nominal"])
-    deret = []
-    for i in range(30):
-        t = (batas + timedelta(days=i)).isoformat()
-        deret.append({"tanggal": t, "nominal": harian.get(t, 0)})
-
+    # Total mencakup seluruh donasi (termasuk program yang sudah disembunyikan).
+    # Daftar nama donatur hanya dari program yang tampil.
+    donasi_aktif = [d for d in donasi if d.get("program_id") in aktif_ids]
     return {
         "total_terkumpul": sum(terkumpul.values()),
         "total_donasi": len(donasi),
+        "donasi_7_hari": sum(1 for d in donasi if d.get("tanggal", "") >= sejak_7),
         "program": daftar_program,
-        "donatur": donatur,
-        "harian": deret,
+        "donatur": _donatur_bernama(donasi_aktif, nama_program, 50),
+        "harian": _deret_harian(donasi, hari_ini),
         "diperbarui": hari_ini.isoformat(),
     }
 

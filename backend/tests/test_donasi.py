@@ -39,8 +39,22 @@ def test_program_nonaktif_tidak_tampil_tapi_tetap_dihitung_di_total():
 def test_anonim_tidak_menyebut_nama():
     out = ringkas_publik(PROGRAM, DONASI, HARI_INI)
     nama = [d["nama"] for d in out["donatur"]]
-    assert nama == ["Budi", "Ahmad"]
+    assert nama == ["Budi"]  # Siti anonim; Ahmad dari program yang disembunyikan
     assert "Siti" not in str(out)
+    assert "Ahmad" not in str(out)
+
+
+def test_setiap_program_punya_harian_donatur_dan_sisa():
+    out = ringkas_publik(PROGRAM, DONASI, HARI_INI)
+    prog = {p["id"]: p for p in out["program"]}
+    p1 = prog["p1"]
+    assert p1["sisa"] == 95_000_000
+    assert len(p1["harian"]) == 30
+    assert p1["harian"][-1]["nominal"] == 2_000_000
+    assert [d["nama"] for d in p1["donatur"]] == ["Budi"]
+    assert p1["donasi_7_hari"] == 2
+    assert p1["hari_tersisa"] is None
+    assert "p2" not in prog
 
 
 def test_catatan_internal_tidak_pernah_keluar():
