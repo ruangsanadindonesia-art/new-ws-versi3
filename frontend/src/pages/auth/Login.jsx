@@ -7,6 +7,19 @@ import { Input } from "@/components/ui/input";
 import { useAuth, formatApiErr } from "@/lib/AuthContext";
 import SanadLogo from "@/components/SanadLogo";
 
+// Setelah login, kembali ke halaman persetujuan OAuth MCP bila ada ?next= yang aman (hanya path /api/mcp/oauth/ di origin ini).
+function urlKembali() {
+  try {
+    const n = new URLSearchParams(window.location.search).get("next");
+    if (!n) return null;
+    const u = new URL(n, window.location.origin);
+    if (u.origin !== window.location.origin || !u.pathname.startsWith("/api/mcp/oauth/")) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
 export default function Login() {
   const { login, logout, user, loading } = useAuth();
   const [email, setEmail] = useState("");
@@ -15,7 +28,11 @@ export default function Login() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (user && user.status === "approved") navigate("/", { replace: true });
+    if (user && user.status === "approved") {
+      const kembali = urlKembali();
+      if (kembali) window.location.replace(kembali);
+      else navigate("/", { replace: true });
+    }
   }, [user, navigate]);
 
   const submit = async (e) => {
@@ -28,7 +45,9 @@ export default function Login() {
         return;
       }
       toast.success("Login berhasil");
-      navigate("/");
+      const kembali = urlKembali();
+      if (kembali) window.location.replace(kembali);
+      else navigate("/");
     } catch (err) {
       toast.error(formatApiErr(err));
     } finally { setSubmitting(false); }

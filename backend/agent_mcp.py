@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from mcp_oauth import www_authenticate
 
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 SERVER_INFO = {"name": "workspace-ruang-sanad", "version": "1.0.0"}
@@ -279,7 +280,17 @@ def build_mcp_router(srv) -> APIRouter:
     async def _auth(request: Request) -> dict:
         h = request.headers.get("Authorization", "")
         if not h.startswith("Bearer "):
-            raise HTTPException(401, "Butuh header Authorization: Bearer <API key>.")
+            raise HTTPException(401, "Butuh header Authorization: Bearer <API key atau token OAuth>.")
+        # 1) Token OAuth (Claude web/desktop lewat alur connector).
+        from mcp_oauth import cari_token_akses
+        tok = await cari_token_akses(db, h[7:].strip())
+        if tok:
+            owner = await db.users.find_one({"user_id": tok["user_id"]}, {"_id": 0, "password_hash": 0})
+            if not owner or owner.get("status") != "approved":
+                raise HTTPException(403, "Pemilik akses tidak aktif.")
+            k = {"id": f"oauth:{tok['id']}", "scope": tok["scope"], "kind": "personal", "user_id": tok["user_id"]}
+            return {"key": k, "owner": owner, "kind": "personal", "scope": tok["scope"]}
+        # 2) API key Workspace (rs_live_...), dipakai agent seperti Hermes.
         import hashlib
         kh = hashlib.sha256(h[7:].strip().encode()).hexdigest()
         k = await db.api_keys.find_one({"key_hash": kh, "revoked_at": None}, {"_id": 0, "key_hash": 0})
@@ -388,7 +399,7 @@ def build_mcp_router(srv) -> APIRouter:
             ctx = await _auth(request)
         except HTTPException as e:
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": e.detail}}, status_code=e.status_code,
-                                headers={"WWW-Authenticate": "Bearer"} if e.status_code == 401 else None)
+                                headers={"WWW-Authenticate": www_authenticate()} if e.status_code == 401 else None)
         if not _rate_ok(ctx["key"]["id"]):
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32002, "message": "Terlalu banyak permintaan (maks 60/menit)."}}, status_code=429)
         try:

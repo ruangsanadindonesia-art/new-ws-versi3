@@ -2117,6 +2117,9 @@ api_router.include_router(build_strategy_router(db, get_current_user, require_sp
 import sys as _sys
 from agent_mcp import build_mcp_router
 api_router.include_router(build_mcp_router(_sys.modules[__name__]))
+# OAuth untuk konektor Claude (well-known harus di root, jadi didaftarkan di app, bukan api_router).
+from mcp_oauth import build_mcp_oauth_router
+app.include_router(build_mcp_oauth_router(_sys.modules[__name__]))
 
 # Include router
 app.include_router(api_router)

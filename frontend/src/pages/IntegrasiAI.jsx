@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, Copy, KeyRound, Link2, Loader2, Plus, ShieldAlert, Trash2, History } from "lucide-react";
+import { Bot, Copy, KeyRound, Link2, Loader2, Plus, Plug, ShieldAlert, Trash2, History } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -149,6 +149,36 @@ export default function IntegrasiAI() {
         <div className="mt-4 space-y-2">
           {keys.filter((k) => k.kind !== "gateway").length === 0 && <p className="text-xs text-emerald-800/60">Belum ada kunci aktif.</p>}
           {keys.filter((k) => k.kind !== "gateway").map((k) => <KeyRow key={k.id} k={k} onRevoke={setConfirmRevoke} />)}
+        </div>
+      </Section>
+
+      <Section icon={Plug} title="Hubungkan Claude (web / desktop)" testId="claude-connect"
+        desc="Claude web dan Claude Desktop tidak bisa diisi kunci Bearer secara manual. Pakai jalur berikut.">
+        <div className="space-y-3 text-xs leading-relaxed text-emerald-950">
+          <div className="rounded-lg border border-emerald-100 p-3">
+            <p className="font-semibold">A. Connector (disarankan, untuk Claude web dan Desktop)</p>
+            <ol className="ml-4 mt-1 list-decimal space-y-1 text-emerald-900/80">
+              <li>Buka Claude → Settings → Connectors → Add custom connector.</li>
+              <li>Isi URL: <code className="rounded bg-white px-1">{MCP_URL}</code></li>
+              <li>Login ke Workspace bila diminta, lalu pilih akses di layar persetujuan: “Baca saja” atau “Baca + tulis”.</li>
+              <li>Klik Izinkan. Agent kini bertindak sebagai akun Anda, dengan batas yang sama seperti kunci pribadi.</li>
+            </ol>
+            <p className="mt-2 text-emerald-800/70">Catatan: jalur ini hanya berfungsi setelah server menerima alur OAuth. Jika Claude menampilkan “gagal terhubung”, laporkan kepada admin.</p>
+          </div>
+          <div className="rounded-lg border border-emerald-100 p-3">
+            <p className="font-semibold">B. Claude Desktop tanpa OAuth (alternatif)</p>
+            <p className="mt-1 text-emerald-900/80">Buat kunci pribadi di atas, lalu tambahkan ke <code>claude_desktop_config.json</code> (membutuhkan Node.js). Ganti <code>ISI_KUNCI_ANDA</code> dengan kunci Anda:</p>
+            <pre className="mt-2 overflow-x-auto rounded-md bg-white p-2 text-[11px] text-emerald-950">{`{
+  "mcpServers": {
+    "workspace": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "${MCP_URL}",
+               "--header", "Authorization: Bearer ISI_KUNCI_ANDA"]
+    }
+  }
+}`}</pre>
+            <p className="mt-2 text-emerald-800/70">Jalur ini tidak bisa dipakai di Claude web, karena Claude web berjalan di cloud Anthropic dan tidak membaca file config di laptop Anda.</p>
+          </div>
         </div>
       </Section>
 
