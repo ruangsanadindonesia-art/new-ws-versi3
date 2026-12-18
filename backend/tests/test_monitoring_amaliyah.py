@@ -86,3 +86,26 @@ def test_radar_dan_matriks_per_individu():
     cici = next(o for o in body["orang"] if o["nama"] == "Cici")
     assert cici["sel"] == [{"item_id": "i1", "c": 4, "t": 7, "pct": 57}]
     assert body["items_urut"] == [{"id": "i1", "nama": "Tilawah"}]
+
+
+def test_filter_harian_dan_custom_rentang():
+    db = AsyncMongoMockClient()["test_monitoring4"]
+    asyncio.run(_isi(db))
+    today = datetime.now(WIB).date()
+    kemarin = (today - timedelta(days=1)).isoformat()
+    c = TestClient(_app(db))
+    # harian: hanya hari ini → Ana sudah isi, Budi belum
+    b = c.get("/monitoring/amaliyah", params={"dari": today.isoformat(), "sampai": today.isoformat()}).json()
+    assert b["days"] == 1 and b["start"] == b["end"] == today.isoformat()
+    ana = next(o for o in b["orang"] if o["nama"] == "Ana")
+    assert ana["pct"] == 100 and ana["hari_ini"] == 1
+    # rentang custom kemarin: Ana tetap 100%, dan "terakhir" tidak melihat check-in setelah tanggal akhir
+    k = c.get("/monitoring/amaliyah", params={"dari": kemarin, "sampai": kemarin}).json()
+    assert k["days"] == 1 and k["end"] == kemarin
+    ana_k = next(o for o in k["orang"] if o["nama"] == "Ana")
+    assert ana_k["diam_hari"] == 0  # check-in terakhir sampai tanggal akhir (kemarin) = kemarin; entri hari ini diabaikan
+    # validasi
+    assert c.get("/monitoring/amaliyah", params={"dari": "2000-01-10", "sampai": "2000-01-01"}).status_code == 400
+    assert c.get("/monitoring/amaliyah", params={"dari": today.isoformat(), "sampai": (today + timedelta(days=1)).isoformat()}).status_code == 400
+    assert c.get("/monitoring/amaliyah", params={"dari": "2000-01-01", "sampai": "2000-06-01"}).status_code == 400
+    assert c.get("/monitoring/amaliyah", params={"dari": "bukan-tanggal", "sampai": "2000-01-01"}).status_code == 400

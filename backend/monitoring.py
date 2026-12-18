@@ -153,15 +153,32 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         return _di_bawah_50(o) or o["diam_hari"] is None or o["diam_hari"] >= 3
 
     @router.get("/amaliyah")
-    async def amaliyah_kontrol(days: int = 7, divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    async def amaliyah_kontrol(days: int = 7, dari: Optional[str] = None, sampai: Optional[str] = None,
+                               divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
         """Pemenuhan amaliyah per orang/tim/item untuk N hari terakhir (termasuk hari ini).
         Hari uzur (haid) mengurangi target item bertanda gugur_haid. Hanya persentase, bukan isi harian."""
         g = await _guard(user, divisi_id)
         if not g["is_spv"]:
             divisi_id = g["divisi"]
-        days = max(1, min(days, 90))
-        end_d = datetime.now(WIB).date()
-        start_d = end_d - timedelta(days=days - 1)
+        today_wib = datetime.now(WIB).date()
+        if dari or sampai:
+            try:
+                d0 = date.fromisoformat(dari or sampai)
+                d1 = date.fromisoformat(sampai or dari)
+            except ValueError:
+                raise HTTPException(400, "Format tanggal harus YYYY-MM-DD.")
+            if d1 < d0:
+                raise HTTPException(400, "Tanggal akhir tidak boleh sebelum tanggal awal.")
+            if d1 > today_wib:
+                raise HTTPException(400, "Tanggal tidak boleh di masa depan.")
+            if (d1 - d0).days + 1 > 90:
+                raise HTTPException(400, "Rentang maksimal 90 hari.")
+            start_d, end_d = d0, d1
+            days = (d1 - d0).days + 1
+        else:
+            days = max(1, min(days, 90))
+            end_d = today_wib
+            start_d = end_d - timedelta(days=days - 1)
         tgl = [(start_d + timedelta(days=i)).isoformat() for i in range(days)]
         items = await db.amaliyah_items.find({"aktif": {"$ne": False}}, {"_id": 0, "id": 1, "nama": 1, "target_metrik": 1, "gugur_haid": 1}).sort("urutan", 1).to_list(200)
         if not items:
@@ -196,6 +213,8 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         last = {}
         all_rows = await db.amaliyah_entries.find({"user_id": {"$in": uids or ["_"]}, "checked": True}, {"_id": 0, "user_id": 1, "tanggal": 1}).sort("tanggal", -1).to_list(50000)
         for r in all_rows:
+            if r["tanggal"] > tgl[-1]:  # check-in setelah tanggal akhir periode tidak dihitung
+                continue
             a = u2a.get(r["user_id"])
             if a and a not in last:
                 last[a] = r["tanggal"]
