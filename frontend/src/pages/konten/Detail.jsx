@@ -63,7 +63,7 @@ function PanelAksi({ k, meta, jalan, busy }) {
               {plats.map((p) => (
                 <div key={p} className="flex items-center gap-2">
                   <span className="w-20 shrink-0 text-[11px] text-emerald-800/70">{platformLabel(meta, p)}<br /><span className="text-[10px] text-emerald-800/50">{tglPendek(k.jadwal?.[p]?.tanggal)} {k.jadwal?.[p]?.jam}</span></span>
-                  <Input value={links[p] || ""} onChange={(e) => setLinks({ ...links, [p]: e.target.value })} placeholder={k.grup === "TEKS" ? "Link post (opsional)" : "https://… (wajib)"} className="h-8 bg-white text-xs" data-testid={`kt-link-${p}`} />
+                  <Input value={links[p] || ""} onChange={(e) => setLinks({ ...links, [p]: e.target.value })} placeholder={k.grup === "TEKS" && ["STORY", "WA"].includes(k.jenis) ? "Link post (opsional)" : "https://… (wajib)"} className="h-8 bg-white text-xs" data-testid={`kt-link-${p}`} />
                 </div>
               ))}
             </div>

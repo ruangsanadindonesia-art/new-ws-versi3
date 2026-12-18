@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus, Settings2, ChevronLeft, ChevronRight, LayoutGrid, CalendarDays, List, Loader2, AlertTriangle, Search, BarChart3, UserCheck, Send } from "lucide-react";
 import Antrean from "./konten/Antrean";
@@ -60,6 +60,7 @@ function Pipeline({ rows, jenis, meta, onBuka }) {
 }
 
 function Kalender({ rows, bulan, onBuka, meta }) {
+  const [meluas, setMeluas] = useState({}); // tanggal (YYYY-MM-DD) → tampilkan semua konten di kotak itu
   const y = bulan.getFullYear(), m = bulan.getMonth();
   const awal = new Date(y, m, 1).getDay(); // Ahad = 0 (kalender dimulai hari Ahad)
   const n = akhirBulan(bulan).getDate();
@@ -86,7 +87,7 @@ function Kalender({ rows, bulan, onBuka, meta }) {
             <div key={i} className={`min-h-[104px] border-b border-r border-emerald-50 p-1 ${t === hariIni ? "bg-emerald-50/60" : ahad ? "bg-red-50/30" : ""}`}>
               {d && <p className={`mb-1 text-[11px] font-semibold ${ahad ? "text-red-600" : t === hariIni ? "text-emerald-900" : "text-emerald-800/50"}`}>{d}</p>}
               <div className="space-y-1">
-                {isi.slice(0, 6).map(({ k, ps, jam }) => {
+                {(meluas[t] ? isi : isi.slice(0, 6)).map(({ k, ps, jam }) => {
                   const tayang = ps.length > 0 && ps.every((p) => k.links?.[p]);
                   const plat = k.iklan ? "Produksi iklan" : k.grup === "TEKS" ? "" : ps.map((p) => platformLabel(meta, p)).join(", ");
                   return (
@@ -96,7 +97,12 @@ function Kalender({ rows, bulan, onBuka, meta }) {
                     </button>
                   );
                 })}
-                {isi.length > 6 && <p className="text-center text-[10px] text-emerald-800/50">+{isi.length - 6} lagi</p>}
+                {isi.length > 6 && (
+                  <button type="button" onClick={() => setMeluas((s) => ({ ...s, [t]: !s[t] }))} data-testid="kalender-lebih"
+                    className="w-full rounded py-0.5 text-center text-[10px] font-medium text-emerald-700 hover:bg-emerald-50 hover:underline">
+                    {meluas[t] ? "Tutup" : `+${isi.length - 6} lagi`}
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -354,6 +360,8 @@ export default function Konten() {
   const [buka, setBuka] = useState(null);
   const [dlg, setDlg] = useState(null);
   const [sp, setSp] = useSearchParams();
+  const navigate = useNavigate();
+  const loc = useLocation();
 
   const pilihView = (v) => { setView(v); try { localStorage.setItem("ws_konten_view", v); } catch { /* abaikan */ } };
   const rentangKey = `${rentang.dari}|${rentang.sampai}`;
@@ -367,13 +375,18 @@ export default function Konten() {
   const [antrean, setAntrean] = useState(null);
   const muatAntrean = async () => { try { setAntrean(await K.antrean()); } catch (e) { toast.error(formatApiErr(e)); setAntrean({ items: [], total: 0, perlu_tindakan: 0 }); } };
   useEffect(() => { if (view === "performa") return; if (view === "antrean") { muatAntrean(); return; } setRows(null); load(); }, [view, rentangKey]);
-  // Buka konten dari tautan (mis. dari menu Tugas: /konten?buka=<id>)
+  // Detail konten disimpan di URL (?buka=<id>) supaya tombol kembali HP menutup pop-up, bukan pindah halaman.
   useEffect(() => {
     const id = sp.get("buka");
     if (id) K.detail(id).then(setBuka).catch((e) => toast.error(formatApiErr(e)));
+    else setBuka(null);
   }, [sp]);
-  const tutup = () => { setBuka(null); if (sp.get("buka")) { sp.delete("buka"); setSp(sp, { replace: true }); } };
-  const bukaKonten = (k) => K.detail(k.id).then(setBuka).catch((e) => toast.error(formatApiErr(e)));
+  const tutup = () => {
+    if (loc.state?.kontenBuka) { navigate(-1); return; } // entri riwayat yang kita buat saat membuka pop-up
+    setBuka(null);
+    if (sp.get("buka")) { sp.delete("buka"); setSp(sp, { replace: true }); }
+  };
+  const bukaKonten = (k) => { const p = new URLSearchParams(sp); p.set("buka", k.id); setSp(p, { state: { kontenBuka: true } }); };
   const segar = (k) => { if (k) setBuka(k); if (view !== "performa") load(); };
 
   const filtered = useMemo(() => {

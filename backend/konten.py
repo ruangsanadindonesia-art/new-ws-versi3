@@ -203,8 +203,8 @@ AKSI = {
     },
     "TEKS": {
         "SCRIPTING": [["lanjut", "Copy selesai → siap posting", "SCRIPTED", "PENULIS", None]],
-        "SCRIPTED": [["mulai", "Mulai posting", "POSTING", "PUBLISHER", None], ["tayang", "Sudah tayang", "POSTED", "PUBLISHER", None]],
-        "POSTING": [["tayang", "Sudah tayang", "POSTED", "PUBLISHER", None]],
+        "SCRIPTED": [["mulai", "Mulai posting", "POSTING", "PUBLISHER", None], ["tayang", "Sudah tayang", "POSTED", "PUBLISHER", "link"]],
+        "POSTING": [["tayang", "Sudah tayang", "POSTED", "PUBLISHER", "link"]],
     },
     "KOL": {
         "SHORTLIST": [["lanjut", "Layak → mulai outreach", "OUTREACH", "LEAD", None]],
@@ -241,6 +241,14 @@ INSTRUKSI = {
     "DRAFT": "Tagih draft dari kreator, tempel link draft untuk direview.",
 }
 GENERIK = {"IDE": "BELUM_MULAI", "SHORTLIST": "BELUM_MULAI", "REVIEW": "MENUNGGU_REVIEW", "REVISI": "REVISI", "SELESAI": "SELESAI"}
+# Shooted (video) / scripted (desain) di tangan editor/desainer masih "Belum mulai" sampai tombol Mulai edit/design ditekan.
+PRODUKSI_BELUM_MULAI = {"SHOOTED", "SCRIPTED"}
+
+
+def status_tugas(grup: str, status: str) -> str:
+    if status in PRODUKSI_BELUM_MULAI and PELAKSANA.get(grup, {}).get(status) == _P:
+        return "BELUM_MULAI"
+    return GENERIK.get(status, "DALAM_PROSES")
 
 
 def _now() -> str:
@@ -548,7 +556,7 @@ def build_konten_router(srv) -> APIRouter:
                 catatan += f"\n{lab}: {k[key]}"
         return {"nama": f"[{k['kode']}] {k['judul']}"[:300], "kategori": "KONTEN", "konten_id": k["id"], "konten_jenis": k["jenis"],
                 "konten_status": status, "konten_pemegang": _pemegang(st, k, status),
-                "status": GENERIK.get(status, "DALAM_PROSES"), "penerima_tugas_id": r_id, "pemberi_id": a_id,
+                "status": status_tugas(grup_k(k), status), "penerima_tugas_id": r_id, "pemberi_id": a_id,
                 "deadline": dl, "deadline_jam": dl_jam, "catatan_tim": catatan, "divisi_id": st.get("divisi_id"),
                 "hasil_link": k.get("hasil_url") or "", "revisi_catatan": k.get("revisi_catatan") if status == "REVISI" else "",
                 "brief_link": _naskah(k), "updated_at": _now()}
@@ -604,9 +612,12 @@ def build_konten_router(srv) -> APIRouter:
         return k
 
     def _links_lengkap(k: dict) -> bool:
+        # Link tayang wajib untuk semua platform, kecuali WA Channel dan IG Story (opsional).
         if grup_k(k) == "TEKS":
-            return True
-        return all((k.get("links") or {}).get(p) for p in k.get("platforms") or [])
+            wajib = [] if k.get("jenis") in ("STORY", "WA") else [k.get("jenis")]
+        else:
+            wajib = k.get("platforms") or []
+        return all((k.get("links") or {}).get(p) for p in wajib)
 
     def _performa_lengkap(k: dict) -> bool:
         perf = k.get("performa") or {}
@@ -814,6 +825,15 @@ def build_konten_router(srv) -> APIRouter:
             n += 1
         return n
 
+    async def migrasi_produksi_v5() -> int:
+        """Tugas shooted/scripted yang sudah ada → Belum mulai di workspace produksi (sebelumnya Dikerjakan)."""
+        n = 0
+        st = await _settings()
+        async for k in db.konten.find({"status": "AKTIF", "status_konten": {"$in": ["SHOOTED", "SCRIPTED"]}}, {"_id": 0}):
+            await _sinkron_tugas(k, st)
+            n += 1
+        return n
+
     async def sinkron_semua() -> int:
         n = 0
         async for k in db.konten.find({"status": "AKTIF", "up_jobs": {"$elemMatch": {"status": {"$in": ["pending", "scheduled"]}}}}, {"_id": 0}):
@@ -826,6 +846,7 @@ def build_konten_router(srv) -> APIRouter:
         try:
             await migrasi_v3()
             await migrasi_iklan_v4()
+            await migrasi_produksi_v5()
         except Exception:  # noqa: BLE001
             pass
         while True:
@@ -1138,6 +1159,8 @@ def build_konten_router(srv) -> APIRouter:
             return (await _hiasi([k], a["st"]))[0]
         extra = {}
         if payload.status == "POSTED":
+            if not _links_lengkap(k):
+                raise HTTPException(400, "Isi link tayang dulu sebelum status Posted.")
             extra["posted_at"] = k.get("posted_at") or _now()
         k = await _ubah_status(k, payload.status, user, payload.catatan.strip() or "diubah manual", extra)
         return (await _hiasi([k], a["st"]))[0]
