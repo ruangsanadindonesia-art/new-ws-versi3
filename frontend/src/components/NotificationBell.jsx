@@ -35,7 +35,8 @@ export default function NotificationBell() {
   const goTasks = async () => { await markAll(); setOpen(false); navigate("/tasks"); };
   const goUsers = () => { setOpen(false); navigate("/users"); };
 
-  const empty = data.delegated.length === 0 && data.reminders.length === 0 && !data.approvals && aktivitas.length === 0 && checkin.length === 0;
+  const pengingatAm = data.pengingat_amaliyah || [];
+  const empty = data.delegated.length === 0 && data.reminders.length === 0 && !data.approvals && aktivitas.length === 0 && checkin.length === 0 && pengingatAm.length === 0;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -100,6 +101,19 @@ export default function NotificationBell() {
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {pengingatAm.length > 0 && (
+                <div data-testid="notif-pengingat-amaliyah">
+                  <p className="bg-emerald-50/60 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-800/70">Pengingat Amaliyah</p>
+                  {pengingatAm.map((x) => (
+                    <button key={x.id} onClick={() => { setOpen(false); navigate("/harian"); }}
+                      className="flex w-full items-center gap-2 border-b border-emerald-50 bg-amber-50/50 px-3 py-2.5 text-left hover:bg-amber-50">
+                      <HeartHandshake size={15} className="shrink-0 text-amber-700" />
+                      <span className="text-xs font-medium text-amber-900">Belum isi amaliyah hari ini · dari {x.dari_nama}</span>
+                    </button>
+                  ))}
                 </div>
               )}
 
