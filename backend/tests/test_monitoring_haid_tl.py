@@ -130,6 +130,18 @@ def test_tindak_lanjut_dan_pengingat():
     assert asyncio.run(db.amaliyah_pengingat.count_documents({"user_id": "u2"})) == 1
 
 
+def test_pengingat_ke_semua_akun_satu_anggota():
+    db = AsyncMongoMockClient()["t_pengingat2"]
+    asyncio.run(_isi(db))
+    # dua akun approved untuk anggota yang sama (kasus data nyata)
+    asyncio.run(db.users.insert_one({"user_id": "u2b", "anggota_id": "a2", "status": "approved"}))
+    c = TestClient(_app(db))
+    assert c.post("/monitoring/amaliyah/pengingat", json={"anggota_id": "a2"}).json()["sudah_dikirim_hari_ini"] is False
+    assert asyncio.run(db.amaliyah_pengingat.count_documents({"user_id": "u2"})) == 1
+    assert asyncio.run(db.amaliyah_pengingat.count_documents({"user_id": "u2b"})) == 1
+    assert c.post("/monitoring/amaliyah/pengingat", json={"anggota_id": "a2"}).json()["sudah_dikirim_hari_ini"] is True
+
+
 def test_detail_bulanan_dan_heatmap():
     db = AsyncMongoMockClient()["t_bulan"]
     asyncio.run(_isi(db))

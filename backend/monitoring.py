@@ -452,16 +452,21 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
     async def kirim_pengingat(p: PengingatPayload, user: dict = Depends(get_current_user)):
         """Pengingat 'belum isi amaliyah' untuk satu orang; muncul di feed notifikasi penerima pada hari ini (sekali per hari)."""
         await _guard_anggota(user, p.anggota_id)
-        u = await db.users.find_one({"anggota_id": p.anggota_id, "status": "approved"}, {"_id": 0, "user_id": 1})
-        if not u:
+        # Satu anggota bisa punya lebih dari satu akun approved: kirim ke semuanya agar tidak ada yang terlewat.
+        akun = await db.users.find({"anggota_id": p.anggota_id, "status": "approved"}, {"_id": 0, "user_id": 1}).to_list(20)
+        if not akun:
             raise HTTPException(404, "Anggota ini belum punya akun aktif.")
         sc = await user_scope(user)
         dari = (await db.anggota.find_one({"id": sc.get("anggota_id")}, {"_id": 0, "nama": 1})) if sc.get("anggota_id") else None
-        key = {"user_id": u["user_id"], "tanggal": datetime.now(WIB).date().isoformat()}
-        res = await db.amaliyah_pengingat.update_one(key, {"$setOnInsert": {**key, "id": str(uuid.uuid4()),
-                                                                         "dari_nama": (dari or {}).get("nama") or "Pengawas",
-                                                                         "at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
-        return {"ok": True, "sudah_dikirim_hari_ini": res.upserted_id is None}
+        tanggal = datetime.now(WIB).date().isoformat()
+        baru = False
+        for u in akun:
+            key = {"user_id": u["user_id"], "tanggal": tanggal}
+            res = await db.amaliyah_pengingat.update_one(key, {"$setOnInsert": {**key, "id": str(uuid.uuid4()),
+                                                                             "dari_nama": (dari or {}).get("nama") or "Pengawas",
+                                                                             "at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+            baru = baru or res.upserted_id is not None
+        return {"ok": True, "sudah_dikirim_hari_ini": not baru}
 
     @router.get("/deadline-radar")
     async def deadline_radar(divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
