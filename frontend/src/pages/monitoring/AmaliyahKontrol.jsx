@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Search, HeartHandshake, AlertTriangle } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,16 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
       && (!hanyaPerhatian || (o.pct != null && o.pct < 50) || o.diam_hari == null || o.diam_hari >= 3));
   }, [d, q, hanyaPerhatian]);
 
+  const perTim = useMemo(() => {
+    if (!d) return [];
+    const m = new Map();
+    d.orang.forEach((o) => {
+      const k = o.tim_nama || "-";
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(o);
+    });
+    return [...m.entries()];
+  }, [d]);
   if (!d) return <div className="grid place-items-center rounded-xl border border-emerald-100 bg-white p-12"><Loader2 className="animate-spin text-emerald-800" size={24} /></div>;
   if (!d.ringkasan) return <div className="rounded-xl border border-dashed border-emerald-200 bg-white p-8 text-center text-sm text-emerald-800/70">Belum ada item amaliyah aktif.</div>;
   const r = d.ringkasan;
@@ -50,6 +60,26 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
         <button onClick={() => setHanyaPerhatian(!hanyaPerhatian)} className={`rounded-xl border p-3 text-left ${hanyaPerhatian ? "border-amber-300 bg-amber-50 ring-2 ring-amber-200" : "border-amber-100 bg-white"}`}>
           <p className="font-display text-2xl font-bold tabular-nums text-amber-700">{r.diam_3}</p><p className="text-[11px] text-emerald-800/70">Diam ≥ 3 hari / belum pernah</p></button>
       </div>
+
+      {d.radar && (
+        <section className="overflow-hidden rounded-xl border border-emerald-100 bg-white" data-testid="am-radar">
+          <div className="flex flex-wrap items-center gap-2 border-b border-emerald-50 px-4 py-2">
+            <p className="text-sm font-semibold text-emerald-950">Radar SPV</p>
+            <span className="text-[11px] text-emerald-800/60">Nasehat {d.radar_ringkasan.nasehat} · Motivasi {d.radar_ringkasan.motivasi} · Belum isi hari ini {d.radar_ringkasan.belum_hari_ini}</span>
+          </div>
+          {d.radar.length === 0 ? <p className="px-4 py-5 text-center text-xs text-emerald-800/60">Semua sudah konsisten dan sudah mengisi hari ini.</p> : (
+            <ul className="divide-y divide-emerald-50">
+              {d.radar.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2 px-4 py-2" data-testid={`am-radar-${r.id}`}>
+                  <span className={`rounded px-1.5 py-px text-[10px] font-semibold ${r.status === "NASEHAT" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{r.status === "NASEHAT" ? "Nasihat" : "Motivasi"}</span>
+                  <p className="min-w-0 flex-1 truncate text-sm text-emerald-950">{r.nama} <span className="text-xs text-emerald-800/50">· {r.tim_nama}</span></p>
+                  <p className="text-[11px] text-emerald-800/70">{r.alasan}{r.belum_hari_ini ? " · belum isi hari ini" : ""}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <section className="min-w-0 overflow-hidden rounded-xl border border-emerald-100 bg-white">
@@ -112,6 +142,36 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
           </section>
         </aside>
       </div>
+
+      {d.items_urut && (
+        <section className="overflow-hidden rounded-xl border border-emerald-100 bg-white" data-testid="am-matriks">
+          <p className="border-b border-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-950">Matriks per individu · per tim</p>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-xs">
+              <thead className="text-left text-emerald-800/70">
+                <tr><th className="sticky left-0 bg-white px-4 py-2 font-medium">Nama</th>{d.items_urut.map((i) => <th key={i.id} className="px-2 py-2 text-center font-medium">{i.nama}</th>)}<th className="px-2 py-2 text-center font-medium">Total</th></tr>
+              </thead>
+              <tbody>
+                {perTim.map(([tn, list]) => (
+                  <React.Fragment key={tn}>
+                    <tr className="bg-emerald-50/60"><td colSpan={d.items_urut.length + 2} className="sticky left-0 px-4 py-1 text-[11px] font-semibold text-emerald-900">{tn}</td></tr>
+                    {list.map((o) => (
+                      <tr key={o.id} className="border-t border-emerald-50" data-testid={`am-matriks-${o.id}`}>
+                        <td className="sticky left-0 bg-white px-4 py-1.5 text-emerald-950">{o.nama}</td>
+                        {d.items_urut.map((i) => {
+                          const c = o.sel?.find((x) => x.item_id === i.id);
+                          return <td key={i.id} className={`px-2 py-1.5 text-center tabular-nums ${warna(c?.pct ?? null)}`}>{c && c.t ? `${c.c}/${c.t}` : "—"}</td>;
+                        })}
+                        <td className={`px-2 py-1.5 text-center font-semibold tabular-nums ${warna(o.pct)}`}>{o.pct ?? "—"}{o.pct != null && "%"}</td>
+                      </tr>
+                    ))}
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

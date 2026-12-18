@@ -204,20 +204,24 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
             n_uz = sum(1 for d in tgl if (a_id, d) in uzur)
             tgt = got = 0
             lemah = []
+            sel = []
             for i in items:
                 n = days - n_uz if i["id"] in gugur else days
                 t = per_item_target(i.get("target_metrik"), n)
                 c = min(sum(1 for d in tgl if (a_id, i["id"], d) in done), t)
                 tgt += t; got += c
                 item_acc[i["id"]][0] += c; item_acc[i["id"]][1] += t
+                sel.append({"item_id": i["id"], "c": c, "t": t, "pct": round(c / t * 100) if t else None})
                 if t and c / t < 0.5:
                     lemah.append(i["nama"])
             terakhir = last.get(a_id)
             diam = (end_d - datetime.fromisoformat(terakhir).date()).days if terakhir else None
+            hari_ini = sum(1 for i in items if (a_id, i["id"], tgl[-1]) in done)
             a = amap.get(a_id) or {}
             orang.append({"id": a_id, "nama": a.get("nama", "-"), "warna": a.get("warna"), "tim_id": a.get("divisi_id"),
                           "tim_nama": dmap.get(a.get("divisi_id"), "-"), "pct": round(got / tgt * 100) if tgt else None,
-                          "checkin": got, "target": tgt, "terakhir": terakhir, "diam_hari": diam, "item_lemah": lemah[:3]})
+                          "checkin": got, "target": tgt, "terakhir": terakhir, "diam_hari": diam, "item_lemah": lemah[:3],
+                          "sel": sel, "hari_ini": hari_ini})
         orang.sort(key=lambda o: (o["pct"] if o["pct"] is not None else -1))
         tim = {}
         for o in orang:
@@ -230,7 +234,32 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
                       "pct": round(item_acc[i["id"]][0] / item_acc[i["id"]][1] * 100) if item_acc[i["id"]][1] else None} for i in items]
         item_rows.sort(key=lambda x: (x["pct"] if x["pct"] is not None else -1))
         tot_t = sum(o["target"] for o in orang); tot_c = sum(o["checkin"] for o in orang)
+        # Radar SPV: siapa yang perlu tindakan, dan kategorinya.
+        radar = []
+        for o in orang:
+            if o["diam_hari"] is None:
+                st, alasan = "NASEHAT", "belum pernah check-in"
+            elif o["diam_hari"] >= 3:
+                st, alasan = "NASEHAT", f"tidak check-in {o['diam_hari']} hari"
+            elif o["pct"] is not None and o["pct"] < 50:
+                st, alasan = "NASEHAT", f"pemenuhan {o['pct']}% (di bawah 50%)"
+            elif o["pct"] is not None and o["pct"] < 80:
+                st, alasan = "MOTIVASI", f"pemenuhan {o['pct']}% (50–79%)"
+            else:
+                st, alasan = "KONSISTEN", None
+            belum_hari_ini = o["hari_ini"] == 0 and o["pct"] is not None
+            if st != "KONSISTEN" or belum_hari_ini:
+                radar.append({"id": o["id"], "nama": o["nama"], "tim_nama": o["tim_nama"], "tim_id": o["tim_id"], "status": st,
+                              "alasan": alasan, "pct": o["pct"], "diam_hari": o["diam_hari"], "belum_hari_ini": belum_hari_ini,
+                              "item_lemah": o["item_lemah"]})
+        urut_radar = {"NASEHAT": 0, "MOTIVASI": 1, "KONSISTEN": 2}
+        radar.sort(key=lambda x: (urut_radar[x["status"]], x["pct"] if x["pct"] is not None else -1))
+        radar_ringkasan = {"belum_hari_ini": sum(1 for r in radar if r["belum_hari_ini"]),
+                           "nasehat": sum(1 for r in radar if r["status"] == "NASEHAT"),
+                           "motivasi": sum(1 for r in radar if r["status"] == "MOTIVASI")}
+        items_urut = [{"id": i["id"], "nama": i["nama"]} for i in items]
         return {"days": days, "start": tgl[0], "end": tgl[-1], "orang": orang, "tim": tim_rows, "item": item_rows,
+                "items_urut": items_urut, "radar": radar, "radar_ringkasan": radar_ringkasan,
                 "ringkasan": {"pct": round(tot_c / tot_t * 100) if tot_t else None, "orang": len(orang),
                               "diam_3": sum(1 for o in orang if o["diam_hari"] is None or o["diam_hari"] >= 3),
                               "di_bawah_50": sum(1 for o in orang if _di_bawah_50(o))}}

@@ -67,3 +67,22 @@ def test_di_bawah_50_dihitung_untuk_yang_punya_target():
     budi = next(o for o in body["orang"] if o["nama"] == "Budi")
     assert ana["pct"] == 100 and budi["pct"] == 0
     assert body["ringkasan"]["di_bawah_50"] == 1
+
+
+def test_radar_dan_matriks_per_individu():
+    db = AsyncMongoMockClient()["test_monitoring3"]
+    asyncio.run(_isi(db))
+    # Cici: check-in 4 dari 7 hari (57% → MOTIVASI), terakhir hari ini
+    asyncio.run(db.anggota.insert_one({"id": "a3", "nama": "Cici", "divisi_id": "d1"}))
+    asyncio.run(db.users.insert_one({"user_id": "u3", "anggota_id": "a3", "status": "approved"}))
+    today = datetime.now(WIB).date()
+    for n in (0, 2, 4, 6):
+        asyncio.run(db.amaliyah_entries.insert_one({"user_id": "u3", "item_id": "i1", "tanggal": (today - timedelta(days=n)).isoformat(), "checked": True}))
+    c = TestClient(_app(db))
+    body = c.get("/monitoring/amaliyah", params={"days": 7}).json()
+    status = {r["nama"]: r["status"] for r in body["radar"]}
+    assert status == {"Budi": "NASEHAT", "Cici": "MOTIVASI"}  # Ana konsisten & sudah isi hari ini → tidak masuk radar
+    assert body["radar_ringkasan"] == {"belum_hari_ini": 1, "nasehat": 1, "motivasi": 1}
+    cici = next(o for o in body["orang"] if o["nama"] == "Cici")
+    assert cici["sel"] == [{"item_id": "i1", "c": 4, "t": 7, "pct": 57}]
+    assert body["items_urut"] == [{"id": "i1", "nama": "Tilawah"}]
