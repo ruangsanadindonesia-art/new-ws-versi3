@@ -255,3 +255,7 @@ export const mediaFileUrl = (id) => `${API}/media/${id}/unduh`;
 export const tandaiDilihat = (id) => api.post(`/tasks/${id}/dilihat`).then((r) => r.data);
 export const getTask = (id) => api.get(`/tasks/${id}`).then((r) => r.data);
 export const monitoringAmaliyah = (params) => api.get("/monitoring/amaliyah", { params }).then((r) => r.data);
+export const monitoringAmaliyahOrang = (anggotaId, bulan) => api.get(`/monitoring/amaliyah/orang/${anggotaId}`, { params: { bulan } }).then((r) => r.data);
+export const setAmaliyahIzin = (p) => api.put("/monitoring/amaliyah/izin", p).then((r) => r.data);
+export const tambahTindakLanjut = (p) => api.post("/monitoring/amaliyah/tindak-lanjut", p).then((r) => r.data);
+export const kirimPengingatAmaliyah = (p) => api.post("/monitoring/amaliyah/pengingat", p).then((r) => r.data);

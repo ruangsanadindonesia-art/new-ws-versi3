@@ -1,8 +1,25 @@
 """SPV/Head Monitoring endpoints: deadline radar, workload, compliance, stagnation, division progress."""
+import uuid
 from datetime import datetime, timezone, timedelta, date
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pydantic import BaseModel, Field
+
+
+class IzinPayload(BaseModel):
+    user_id: str
+    tanggal: str
+    jenis: Optional[str] = None  # "izin" | "sakit" | None = hapus tanda
+
+
+class TindakLanjutPayload(BaseModel):
+    anggota_id: str
+    catatan: str = Field(min_length=1, max_length=500)
+
+
+class PengingatPayload(BaseModel):
+    anggota_id: str
 
 
 def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_scope) -> APIRouter:
@@ -152,11 +169,48 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
     def _perlu_perhatian(o: dict) -> bool:
         return _di_bawah_50(o) or o["diam_hari"] is None or o["diam_hari"] >= 3
 
+    def _target_item(metrik: str, n: int) -> int:
+        m = (metrik or "").lower()
+        if n <= 0:
+            return 0
+        if "minggu" in m or "pekan" in m:
+            return max(1, -(-n // 7))
+        if "bulan" in m:
+            return max(1, -(-n // 30))
+        return n
+
+    def _hitung(items, gugur, periode, done_u, libur_u, izin_u):
+        """Target & capaian satu orang untuk satu periode.
+        Izin/sakit: hari tidak masuk target item apa pun. Haid: hanya mengurangi target item gugur_haid."""
+        n_izin = sum(1 for d in periode if d in izin_u)
+        n_g = sum(1 for d in periode if d not in libur_u)
+        tgt = got = 0
+        sel, lemah = [], []
+        for i in items:
+            n = n_g if i["id"] in gugur else len(periode) - n_izin
+            t = _target_item(i.get("target_metrik"), n)
+            c = min(sum(1 for d in periode if (i["id"], d) in done_u), t)
+            tgt += t
+            got += c
+            sel.append({"item_id": i["id"], "c": c, "t": t, "pct": round(c / t * 100) if t else None})
+            if t and c / t < 0.5:
+                lemah.append(i["nama"])
+        return {"tgt": tgt, "got": got, "sel": sel, "lemah": lemah}
+
+    async def _guard_anggota(user, anggota_id: str) -> dict:
+        ang = await db.anggota.find_one({"id": anggota_id}, {"_id": 0, "id": 1, "nama": 1, "divisi_id": 1})
+        if not ang:
+            raise HTTPException(404, "Anggota tidak ditemukan.")
+        g = await _guard(user, ang.get("divisi_id"))
+        if not g["is_spv"] and g["divisi"] != ang.get("divisi_id"):
+            raise HTTPException(403, "Di luar tim Anda.")
+        return ang
+
     @router.get("/amaliyah")
     async def amaliyah_kontrol(days: int = 7, dari: Optional[str] = None, sampai: Optional[str] = None,
                                divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
-        """Pemenuhan amaliyah per orang/tim/item untuk N hari terakhir (termasuk hari ini).
-        Hari uzur (haid) mengurangi target item bertanda gugur_haid. Hanya persentase, bukan isi harian."""
+        """Pemenuhan amaliyah per orang/tim/item untuk periode terpilih, plus tren vs periode sebelumnya.
+        Hari haid dan izin/sakit tidak dihitung sebagai 'diam' (terakhir check-in)."""
         g = await _guard(user, divisi_id)
         if not g["is_spv"]:
             divisi_id = g["divisi"]
@@ -179,20 +233,11 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
             days = max(1, min(days, 90))
             end_d = today_wib
             start_d = end_d - timedelta(days=days - 1)
-        tgl = [(start_d + timedelta(days=i)).isoformat() for i in range(days)]
+        tgl = [(start_d + timedelta(days=k)).isoformat() for k in range(days)]
+        prev = [(start_d - timedelta(days=days - k)).isoformat() for k in range(days)]  # periode pembanding
         items = await db.amaliyah_items.find({"aktif": {"$ne": False}}, {"_id": 0, "id": 1, "nama": 1, "target_metrik": 1, "gugur_haid": 1}).sort("urutan", 1).to_list(200)
         if not items:
             return {"days": days, "orang": [], "tim": [], "item": [], "ringkasan": None}
-
-        def per_item_target(metrik: str, n: int) -> int:
-            m = (metrik or "").lower()
-            if n <= 0:
-                return 0
-            if "minggu" in m or "pekan" in m:
-                return max(1, -(-n // 7))
-            if "bulan" in m:
-                return max(1, -(-n // 30))
-            return n
 
         anggota = await db.anggota.find({}, {"_id": 0, "id": 1, "nama": 1, "divisi_id": 1, "warna": 1}).to_list(1000)
         amap = {a["id"]: a for a in anggota}
@@ -202,51 +247,89 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         if divisi_id:
             users = [u for u in users if (amap.get(u["anggota_id"]) or {}).get("divisi_id") == divisi_id]
         u2a = {u["user_id"]: u["anggota_id"] for u in users}
-        uids = list(u2a)
-        rows = await db.amaliyah_entries.find({"user_id": {"$in": uids or ["_"]}, "checked": True, "tanggal": {"$gte": tgl[0], "$lte": tgl[-1]}},
-                                              {"_id": 0, "user_id": 1, "item_id": 1, "tanggal": 1}).to_list(200000)
-        uz = await db.amaliyah_uzur.find({"user_id": {"$in": uids or ["_"]}, "tanggal": {"$gte": tgl[0], "$lte": tgl[-1]}}, {"_id": 0, "user_id": 1, "tanggal": 1}).to_list(20000)
-        uzur = {(u2a[r["user_id"]], r["tanggal"]) for r in uz if r["user_id"] in u2a}
+        a2u = {v: k for k, v in u2a.items()}
+        uids = list(u2a) or ["_"]
         gugur = {i["id"] for i in items if i.get("gugur_haid")}
-        done = {(u2a[r["user_id"]], r["item_id"], r["tanggal"]) for r in rows if r["user_id"] in u2a}
-        done = {x for x in done if not (x[1] in gugur and (x[0], x[2]) in uzur)}
-        last = {}
-        all_rows = await db.amaliyah_entries.find({"user_id": {"$in": uids or ["_"]}, "checked": True}, {"_id": 0, "user_id": 1, "tanggal": 1}).sort("tanggal", -1).to_list(50000)
+
+        rows = await db.amaliyah_entries.find({"user_id": {"$in": uids}, "checked": True, "tanggal": {"$gte": prev[0], "$lte": tgl[-1]}},
+                                              {"_id": 0, "user_id": 1, "item_id": 1, "tanggal": 1}).to_list(200000)
+        uz_rows = await db.amaliyah_uzur.find({"user_id": {"$in": uids}}, {"_id": 0, "user_id": 1, "tanggal": 1}).to_list(200000)
+        iz_rows = await db.amaliyah_izin.find({"user_id": {"$in": uids}}, {"_id": 0, "user_id": 1, "tanggal": 1, "jenis": 1}).to_list(200000)
+        all_rows = await db.amaliyah_entries.find({"user_id": {"$in": uids}, "checked": True, "tanggal": {"$lte": tgl[-1]}},
+                                                  {"_id": 0, "user_id": 1, "tanggal": 1}).sort("tanggal", -1).to_list(50000)
+        tl_rows = await db.amaliyah_tindak_lanjut.find({"anggota_id": {"$in": list(u2a.values()) or ["_"]}},
+                                                       {"_id": 0, "anggota_id": 1, "tanggal": 1, "catatan": 1, "oleh_nama": 1}).sort("at", -1).to_list(50000)
+
+        empty: set = set()
+        done_by, uzur_by, izin_by, libur_by, last = {}, {}, {}, {}, {}
+        for r in rows:
+            a = u2a.get(r["user_id"])
+            if a:
+                done_by.setdefault(a, set()).add((r["item_id"], r["tanggal"]))
+        for r in uz_rows:
+            a = u2a.get(r["user_id"])
+            if a:
+                uzur_by.setdefault(a, set()).add(r["tanggal"])
+                libur_by.setdefault(a, set()).add(r["tanggal"])
+        for r in iz_rows:
+            a = u2a.get(r["user_id"])
+            if a:
+                izin_by.setdefault(a, {})[r["tanggal"]] = r.get("jenis") or "izin"
+                libur_by.setdefault(a, set()).add(r["tanggal"])
         for r in all_rows:
-            if r["tanggal"] > tgl[-1]:  # check-in setelah tanggal akhir periode tidak dihitung
-                continue
             a = u2a.get(r["user_id"])
             if a and a not in last:
                 last[a] = r["tanggal"]
-        orang, item_acc = [], {i["id"]: [0, 0] for i in items}
+        tl_map = {}
+        for r in tl_rows:
+            tl_map.setdefault(r["anggota_id"], {"tanggal": r["tanggal"], "catatan": r.get("catatan"), "oleh_nama": r.get("oleh_nama")})
+
+        orang, hm_map, item_acc = [], {}, {i["id"]: [0, 0] for i in items}
         for a_id in sorted(set(u2a.values()), key=lambda x: (amap.get(x) or {}).get("nama", "")):
-            n_uz = sum(1 for d in tgl if (a_id, d) in uzur)
-            tgt = got = 0
-            lemah = []
-            sel = []
-            for i in items:
-                n = days - n_uz if i["id"] in gugur else days
-                t = per_item_target(i.get("target_metrik"), n)
-                c = min(sum(1 for d in tgl if (a_id, i["id"], d) in done), t)
-                tgt += t; got += c
-                item_acc[i["id"]][0] += c; item_acc[i["id"]][1] += t
-                sel.append({"item_id": i["id"], "c": c, "t": t, "pct": round(c / t * 100) if t else None})
-                if t and c / t < 0.5:
-                    lemah.append(i["nama"])
+            done_a = done_by.get(a_id, empty)
+            libur_a = libur_by.get(a_id, empty)
+            uzur_a = uzur_by.get(a_id, empty)
+            izin_a = izin_by.get(a_id, {})
+            cur = _hitung(items, gugur, tgl, done_a, libur_a, set(izin_a))
+            prv = _hitung(items, gugur, prev, done_a, libur_a, set(izin_a))
+            for s in cur["sel"]:
+                item_acc[s["item_id"]][0] += s["c"]
+                item_acc[s["item_id"]][1] += s["t"]
+            pct = round(cur["got"] / cur["tgt"] * 100) if cur["tgt"] else None
+            pct_prev = round(prv["got"] / prv["tgt"] * 100) if prv["tgt"] else None
+            tren = None
+            if pct is not None and pct_prev is not None:
+                tren = "naik" if pct - pct_prev >= 5 else ("turun" if pct - pct_prev <= -5 else "sama")
             terakhir = last.get(a_id)
-            diam = (end_d - datetime.fromisoformat(terakhir).date()).days if terakhir else None
-            hari_ini = sum(1 for i in items if (a_id, i["id"], tgl[-1]) in done)
+            diam = None
+            if terakhir:
+                raw = (end_d - date.fromisoformat(terakhir)).days
+                # hari haid/izin di antara tidak dihitung sebagai 'diam'
+                diam = sum(1 for k in range(raw) if (end_d - timedelta(days=k)).isoformat() not in libur_a)
+            hari_ini = sum(1 for i in items if (i["id"], tgl[-1]) in done_a)
+            tgl_akhir_libur = tgl[-1] in libur_a
+            hm_map[a_id] = [{"c": sum(1 for i in items if (i["id"], d) in done_a),
+                             "s": "haid" if d in uzur_a else izin_a.get(d)} for d in tgl]
             a = amap.get(a_id) or {}
-            orang.append({"id": a_id, "nama": a.get("nama", "-"), "warna": a.get("warna"), "tim_id": a.get("divisi_id"),
-                          "tim_nama": dmap.get(a.get("divisi_id"), "-"), "pct": round(got / tgt * 100) if tgt else None,
-                          "checkin": got, "target": tgt, "terakhir": terakhir, "diam_hari": diam, "item_lemah": lemah[:3],
-                          "sel": sel, "hari_ini": hari_ini})
+            tl = tl_map.get(a_id)
+            orang.append({"id": a_id, "user_id": a2u.get(a_id), "nama": a.get("nama", "-"), "warna": a.get("warna"),
+                          "tim_id": a.get("divisi_id"), "tim_nama": dmap.get(a.get("divisi_id"), "-"),
+                          "pct": pct, "pct_prev": pct_prev, "tren": tren, "checkin": cur["got"], "target": cur["tgt"],
+                          "terakhir": terakhir, "diam_hari": diam, "item_lemah": cur["lemah"][:3], "sel": cur["sel"],
+                          "hari_ini": hari_ini, "belum_hari_ini": hari_ini == 0 and pct is not None and not tgl_akhir_libur,
+                          "sedang_haid": tgl[-1] in uzur_a, "izin_hari_ini": izin_a.get(tgl[-1]),
+                          "tl_hari": (end_d - date.fromisoformat(tl["tanggal"])).days if tl else None,
+                          "tl": tl})
         orang.sort(key=lambda o: (o["pct"] if o["pct"] is not None else -1))
+
+        def _perlu_perhatian_o(o):
+            return _di_bawah_50(o) or o["diam_hari"] is None or o["diam_hari"] >= 3
+
         tim = {}
         for o in orang:
             t = tim.setdefault(o["tim_id"], {"id": o["tim_id"], "nama": o["tim_nama"], "checkin": 0, "target": 0, "orang": 0, "perlu_perhatian": 0})
             t["checkin"] += o["checkin"]; t["target"] += o["target"]; t["orang"] += 1
-            t["perlu_perhatian"] += 1 if _perlu_perhatian(o) else 0
+            t["perlu_perhatian"] += 1 if _perlu_perhatian_o(o) else 0
         tim_rows = [{**t, "pct": round(t["checkin"] / t["target"] * 100) if t["target"] else None} for t in tim.values()]
         tim_rows.sort(key=lambda t: (t["pct"] if t["pct"] is not None else -1))
         item_rows = [{"id": i["id"], "nama": i["nama"], "gugur_haid": bool(i.get("gugur_haid")),
@@ -259,29 +342,126 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
             if o["diam_hari"] is None:
                 st, alasan = "NASEHAT", "belum pernah check-in"
             elif o["diam_hari"] >= 3:
-                st, alasan = "NASEHAT", f"tidak check-in {o['diam_hari']} hari"
+                st, alasan = "NASEHAT", f"tidak check-in {o['diam_hari']} hari (haid/izin tidak dihitung)"
             elif o["pct"] is not None and o["pct"] < 50:
                 st, alasan = "NASEHAT", f"pemenuhan {o['pct']}% (di bawah 50%)"
             elif o["pct"] is not None and o["pct"] < 80:
                 st, alasan = "MOTIVASI", f"pemenuhan {o['pct']}% (50–79%)"
             else:
                 st, alasan = "KONSISTEN", None
-            belum_hari_ini = o["hari_ini"] == 0 and o["pct"] is not None
-            if st != "KONSISTEN" or belum_hari_ini:
-                radar.append({"id": o["id"], "nama": o["nama"], "tim_nama": o["tim_nama"], "tim_id": o["tim_id"], "status": st,
-                              "alasan": alasan, "pct": o["pct"], "diam_hari": o["diam_hari"], "belum_hari_ini": belum_hari_ini,
-                              "item_lemah": o["item_lemah"]})
+            if st != "KONSISTEN" or o["belum_hari_ini"]:
+                radar.append({"id": o["id"], "user_id": o["user_id"], "nama": o["nama"], "tim_nama": o["tim_nama"], "tim_id": o["tim_id"],
+                              "status": st, "alasan": alasan, "pct": o["pct"], "tren": o["tren"], "diam_hari": o["diam_hari"],
+                              "belum_hari_ini": o["belum_hari_ini"], "sedang_haid": o["sedang_haid"], "izin_hari_ini": o["izin_hari_ini"],
+                              "tl_hari": o["tl_hari"], "item_lemah": o["item_lemah"]})
         urut_radar = {"NASEHAT": 0, "MOTIVASI": 1, "KONSISTEN": 2}
         radar.sort(key=lambda x: (urut_radar[x["status"]], x["pct"] if x["pct"] is not None else -1))
         radar_ringkasan = {"belum_hari_ini": sum(1 for r in radar if r["belum_hari_ini"]),
                            "nasehat": sum(1 for r in radar if r["status"] == "NASEHAT"),
                            "motivasi": sum(1 for r in radar if r["status"] == "MOTIVASI")}
         items_urut = [{"id": i["id"], "nama": i["nama"]} for i in items]
-        return {"days": days, "start": tgl[0], "end": tgl[-1], "orang": orang, "tim": tim_rows, "item": item_rows,
-                "items_urut": items_urut, "radar": radar, "radar_ringkasan": radar_ringkasan,
+        heatmap = {"tgl": tgl, "rows": [{"id": o["id"], "nama": o["nama"], "tim_nama": o["tim_nama"], "hari": hm_map[o["id"]]} for o in orang]}
+        return {"days": days, "start": tgl[0], "end": tgl[-1], "prev": {"start": prev[0], "end": prev[-1]},
+                "orang": [{k: v for k, v in o.items() if k != "tl"} | {"tl_catatan": (o["tl"] or {}).get("catatan"), "tl_oleh": (o["tl"] or {}).get("oleh_nama"), "tl_tanggal": (o["tl"] or {}).get("tanggal")} for o in orang],
+                "tim": tim_rows, "item": item_rows, "items_urut": items_urut, "radar": radar, "radar_ringkasan": radar_ringkasan,
+                "heatmap": heatmap,
                 "ringkasan": {"pct": round(tot_c / tot_t * 100) if tot_t else None, "orang": len(orang),
                               "diam_3": sum(1 for o in orang if o["diam_hari"] is None or o["diam_hari"] >= 3),
-                              "di_bawah_50": sum(1 for o in orang if _di_bawah_50(o))}}
+                              "di_bawah_50": sum(1 for o in orang if _di_bawah_50(o)),
+                              "sedang_haid": sum(1 for o in orang if o["sedang_haid"]),
+                              "izin": sum(1 for o in orang if o["izin_hari_ini"])}}
+
+    @router.get("/amaliyah/orang/{anggota_id}")
+    async def amaliyah_orang(anggota_id: str, bulan: Optional[str] = None, user: dict = Depends(get_current_user)):
+        """Detail amaliyah satu orang per bulan: centang per item per hari, plus tanda haid/izin."""
+        ang = await _guard_anggota(user, anggota_id)
+        today_wib = datetime.now(WIB).date()
+        try:
+            y, m = (int(x) for x in (bulan or today_wib.strftime("%Y-%m")).split("-"))
+            first = date(y, m, 1)
+        except ValueError:
+            raise HTTPException(400, "Format bulan harus YYYY-MM.")
+        if first > today_wib:
+            raise HTTPException(400, "Bulan belum berjalan.")
+        nxt = date(y + (m == 12), m % 12 + 1, 1)
+        last = min(nxt - timedelta(days=1), today_wib)
+        tgl = [(first + timedelta(days=k)).isoformat() for k in range((last - first).days + 1)]
+        items = await db.amaliyah_items.find({"aktif": {"$ne": False}}, {"_id": 0, "id": 1, "nama": 1, "target_metrik": 1, "gugur_haid": 1}).sort("urutan", 1).to_list(200)
+        u = await db.users.find_one({"anggota_id": anggota_id, "status": "approved"}, {"_id": 0, "user_id": 1})
+        uid = (u or {}).get("user_id") or "_"
+        rows = await db.amaliyah_entries.find({"user_id": uid, "checked": True, "tanggal": {"$gte": tgl[0], "$lte": tgl[-1]}},
+                                              {"_id": 0, "item_id": 1, "tanggal": 1}).to_list(20000)
+        uz = await db.amaliyah_uzur.find({"user_id": uid, "tanggal": {"$gte": tgl[0], "$lte": tgl[-1]}}, {"_id": 0, "tanggal": 1}).to_list(400)
+        iz = await db.amaliyah_izin.find({"user_id": uid, "tanggal": {"$gte": tgl[0], "$lte": tgl[-1]}}, {"_id": 0, "tanggal": 1, "jenis": 1}).to_list(400)
+        done_u = {(r["item_id"], r["tanggal"]) for r in rows}
+        uzur_u = {r["tanggal"] for r in uz}
+        izin_u = {r["tanggal"]: r.get("jenis") or "izin" for r in iz}
+        gugur = {i["id"] for i in items if i.get("gugur_haid")}
+        hit = _hitung(items, gugur, tgl, done_u, uzur_u | set(izin_u), set(izin_u))
+        hari = [{"t": d, "haid": d in uzur_u, "izin": izin_u.get(d),
+                 "items": {i["id"]: (i["id"], d) in done_u for i in items}} for d in tgl]
+        return {"nama": ang.get("nama"), "bulan": first.strftime("%Y-%m"), "start": tgl[0], "end": tgl[-1],
+                "items": [{"id": i["id"], "nama": i["nama"], "gugur_haid": bool(i.get("gugur_haid"))} for i in items],
+                "hari": hari, "pct": round(hit["got"] / hit["tgt"] * 100) if hit["tgt"] else None,
+                "checkin": hit["got"], "target": hit["tgt"],
+                "per_item": [{"id": s["item_id"], "c": s["c"], "t": s["t"], "pct": s["pct"]} for s in hit["sel"]]}
+
+    @router.put("/amaliyah/izin")
+    async def set_izin(p: IzinPayload, user: dict = Depends(get_current_user)):
+        """SPV/kepala tim menandai izin/sakit satu hari. jenis kosong = hapus tanda."""
+        u = await db.users.find_one({"user_id": p.user_id}, {"_id": 0, "anggota_id": 1})
+        if not u or not u.get("anggota_id"):
+            raise HTTPException(404, "Pengguna tidak ditemukan.")
+        await _guard_anggota(user, u["anggota_id"])
+        try:
+            d = date.fromisoformat(p.tanggal)
+        except ValueError:
+            raise HTTPException(400, "Format tanggal harus YYYY-MM-DD.")
+        today_wib = datetime.now(WIB).date()
+        if d > today_wib or (today_wib - d).days > 90:
+            raise HTTPException(400, "Tanggal izin harus dalam 90 hari terakhir dan tidak di masa depan.")
+        if p.jenis not in (None, "izin", "sakit"):
+            raise HTTPException(400, "Jenis harus 'izin' atau 'sakit'.")
+        key = {"user_id": p.user_id, "tanggal": p.tanggal}
+        if p.jenis:
+            await db.amaliyah_izin.update_one(key, {"$set": {**key, "jenis": p.jenis, "at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+        else:
+            await db.amaliyah_izin.delete_one(key)
+        return {"ok": True}
+
+    @router.post("/amaliyah/tindak-lanjut")
+    async def tambah_tindak_lanjut(p: TindakLanjutPayload, user: dict = Depends(get_current_user)):
+        """Catatan tindak lanjut (mis. sudah dinasihati). Hanya SPV dan kepala tim tim terkait yang bisa melihat."""
+        await _guard_anggota(user, p.anggota_id)
+        if not p.catatan.strip():
+            raise HTTPException(400, "Catatan tidak boleh kosong.")
+        sc = await user_scope(user)
+        oleh = await db.anggota.find_one({"id": sc.get("anggota_id")}, {"_id": 0, "nama": 1}) if sc.get("anggota_id") else None
+        doc = {"id": str(uuid.uuid4()), "anggota_id": p.anggota_id, "catatan": p.catatan.strip(),
+               "oleh_nama": (oleh or {}).get("nama") or "Pengawas", "oleh_user_id": user["user_id"],
+               "tanggal": datetime.now(WIB).date().isoformat(), "at": datetime.now(timezone.utc).isoformat()}
+        await db.amaliyah_tindak_lanjut.insert_one(doc)
+        return {k: v for k, v in doc.items() if k != "_id"}
+
+    @router.get("/amaliyah/tindak-lanjut")
+    async def daftar_tindak_lanjut(anggota_id: str, user: dict = Depends(get_current_user)):
+        await _guard_anggota(user, anggota_id)
+        return await db.amaliyah_tindak_lanjut.find({"anggota_id": anggota_id}, {"_id": 0}).sort("at", -1).to_list(20)
+
+    @router.post("/amaliyah/pengingat")
+    async def kirim_pengingat(p: PengingatPayload, user: dict = Depends(get_current_user)):
+        """Pengingat 'belum isi amaliyah' untuk satu orang; muncul di feed notifikasi penerima pada hari ini (sekali per hari)."""
+        await _guard_anggota(user, p.anggota_id)
+        u = await db.users.find_one({"anggota_id": p.anggota_id, "status": "approved"}, {"_id": 0, "user_id": 1})
+        if not u:
+            raise HTTPException(404, "Anggota ini belum punya akun aktif.")
+        sc = await user_scope(user)
+        dari = (await db.anggota.find_one({"id": sc.get("anggota_id")}, {"_id": 0, "nama": 1})) if sc.get("anggota_id") else None
+        key = {"user_id": u["user_id"], "tanggal": datetime.now(WIB).date().isoformat()}
+        res = await db.amaliyah_pengingat.update_one(key, {"$setOnInsert": {**key, "id": str(uuid.uuid4()),
+                                                                         "dari_nama": (dari or {}).get("nama") or "Pengawas",
+                                                                         "at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+        return {"ok": True, "sudah_dikirim_hari_ini": res.upserted_id is None}
 
     @router.get("/deadline-radar")
     async def deadline_radar(divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):

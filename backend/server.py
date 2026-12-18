@@ -1389,10 +1389,13 @@ async def notifications_feed(user: dict = Depends(get_current_user)):
         pindah_menunggu = await db.tasks.count_documents({**pq, "pengajuan_pindah.penyetuju_divisi_id": scope["head_divisi_id"]})
     else:
         pindah_menunggu = 0
-    count = len(delegated) + urgent + approvals + len(aktivitas) + len(checkin_perlu) + pindah_menunggu
+    # Pengingat "belum isi amaliyah" dari SPV/kepala tim (sekali per hari, hanya untuk penerima)
+    pengingat_amaliyah = await db.amaliyah_pengingat.find({"user_id": scope["user_id"], "tanggal": datetime.now(timezone(timedelta(hours=7))).date().isoformat()}, {"_id": 0, "id": 1, "dari_nama": 1, "at": 1}).to_list(5)
+    count = len(delegated) + urgent + approvals + len(aktivitas) + len(checkin_perlu) + pindah_menunggu + len(pengingat_amaliyah)
     role = "spv" if scope["is_spv"] else ("head" if scope["head_divisi_id"] else "anggota")
     return {"count": count, "delegated": delegated, "reminders": reminders, "approvals": approvals, "role": role,
-            "aktivitas": aktivitas, "perlu_review": perlu_review, "checkin_perlu": checkin_perlu, "pindah_menunggu": pindah_menunggu}
+            "aktivitas": aktivitas, "perlu_review": perlu_review, "checkin_perlu": checkin_perlu, "pindah_menunggu": pindah_menunggu,
+            "pengingat_amaliyah": pengingat_amaliyah}
 
 
 # ============ TASK ACTIVITY & COMMENTS ============
