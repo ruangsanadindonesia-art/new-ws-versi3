@@ -23,7 +23,7 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
     if (!d) return [];
     const s = q.trim().toLowerCase();
     return d.orang.filter((o) => (!s || `${o.nama} ${o.tim_nama}`.toLowerCase().includes(s))
-      && (!hanyaPerhatian || (o.pct ?? 0) < 50 || o.diam_hari == null || o.diam_hari >= 3));
+      && (!hanyaPerhatian || (o.pct != null && o.pct < 50) || o.diam_hari == null || o.diam_hari >= 3));
   }, [d, q, hanyaPerhatian]);
 
   if (!d) return <div className="grid place-items-center rounded-xl border border-emerald-100 bg-white p-12"><Loader2 className="animate-spin text-emerald-800" size={24} /></div>;
@@ -35,7 +35,7 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
     <div className="space-y-4" data-testid="amaliyah-kontrol">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border border-emerald-200 bg-white p-1">
-          {[[7, "7 hari"], [30, "30 hari"]].map(([n, l]) => (
+          {[[7, "7 hari"], [14, "14 hari"], [30, "30 hari"]].map(([n, l]) => (
             <button key={n} onClick={() => setDays(n)} className={`rounded-md px-3 py-1 text-xs font-medium ${days === n ? "bg-emerald-900 text-white" : "text-emerald-800"}`} data-testid={`am-days-${n}`}>{l}</button>
           ))}
         </div>
@@ -48,7 +48,7 @@ export default function AmaliyahKontrol({ tim, isSpv }) {
         <button onClick={() => setHanyaPerhatian(!hanyaPerhatian)} className={`rounded-xl border p-3 text-left ${hanyaPerhatian ? "border-red-300 bg-red-50 ring-2 ring-red-200" : "border-red-100 bg-white"}`}>
           <p className="font-display text-2xl font-bold tabular-nums text-red-600">{r.di_bawah_50}</p><p className="text-[11px] text-emerald-800/70">Di bawah 50%</p></button>
         <button onClick={() => setHanyaPerhatian(!hanyaPerhatian)} className={`rounded-xl border p-3 text-left ${hanyaPerhatian ? "border-amber-300 bg-amber-50 ring-2 ring-amber-200" : "border-amber-100 bg-white"}`}>
-          <p className="font-display text-2xl font-bold tabular-nums text-amber-700">{r.diam_3}</p><p className="text-[11px] text-emerald-800/70">Tidak check-in ≥ 3 hari</p></button>
+          <p className="font-display text-2xl font-bold tabular-nums text-amber-700">{r.diam_3}</p><p className="text-[11px] text-emerald-800/70">Diam ≥ 3 hari / belum pernah</p></button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

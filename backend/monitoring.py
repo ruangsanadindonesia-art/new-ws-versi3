@@ -145,6 +145,13 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         return {"items": items, "summary": summary, "per_tim": tim_rows, "per_orang": orang_rows,
                 "is_spv": g["is_spv"], "divisi_id": divisi_id, "dihitung_at": now.isoformat()}
 
+    def _di_bawah_50(o: dict) -> bool:
+        # Tanpa target (pct None, mis. semua item gugur haid) bukan "di bawah 50%".
+        return o["pct"] is not None and o["pct"] < 50
+
+    def _perlu_perhatian(o: dict) -> bool:
+        return _di_bawah_50(o) or o["diam_hari"] is None or o["diam_hari"] >= 3
+
     @router.get("/amaliyah")
     async def amaliyah_kontrol(days: int = 7, divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
         """Pemenuhan amaliyah per orang/tim/item untuk N hari terakhir (termasuk hari ini).
@@ -216,7 +223,7 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         for o in orang:
             t = tim.setdefault(o["tim_id"], {"id": o["tim_id"], "nama": o["tim_nama"], "checkin": 0, "target": 0, "orang": 0, "perlu_perhatian": 0})
             t["checkin"] += o["checkin"]; t["target"] += o["target"]; t["orang"] += 1
-            t["perlu_perhatian"] += 1 if (o["pct"] or 0) < 50 or (o["diam_hari"] is None or o["diam_hari"] >= 3) else 0
+            t["perlu_perhatian"] += 1 if _perlu_perhatian(o) else 0
         tim_rows = [{**t, "pct": round(t["checkin"] / t["target"] * 100) if t["target"] else None} for t in tim.values()]
         tim_rows.sort(key=lambda t: (t["pct"] if t["pct"] is not None else -1))
         item_rows = [{"id": i["id"], "nama": i["nama"], "gugur_haid": bool(i.get("gugur_haid")),
@@ -226,7 +233,7 @@ def build_monitoring_router(db: AsyncIOMotorDatabase, get_current_user, user_sco
         return {"days": days, "start": tgl[0], "end": tgl[-1], "orang": orang, "tim": tim_rows, "item": item_rows,
                 "ringkasan": {"pct": round(tot_c / tot_t * 100) if tot_t else None, "orang": len(orang),
                               "diam_3": sum(1 for o in orang if o["diam_hari"] is None or o["diam_hari"] >= 3),
-                              "di_bawah_50": sum(1 for o in orang if (o["pct"] or 0) < 50)}}
+                              "di_bawah_50": sum(1 for o in orang if _di_bawah_50(o))}}
 
     @router.get("/deadline-radar")
     async def deadline_radar(divisi_id: Optional[str] = None, user: dict = Depends(get_current_user)):
